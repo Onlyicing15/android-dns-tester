@@ -331,6 +331,139 @@ cd android
 ./gradlew :app:assembleRelease        # signed APK (keystore.properties)
 ```
 
-`android/keystore.properties` and `android/keystore/` are committed on purpose so
-CI can sign builds without secrets; treat the release key as public (see the
-comment in that file).
+`android/keystore.properties` and `android/keystore/` are **not** in the
+repository (both are gitignored), so a local `assembleRelease` signs with the local
+key while the tag-triggered CI workflow would need that key as a secret. The 2.2.0
+artifact below was built and signed locally.
+
+---
+
+## 8. v2.2.0 — live customization, faster benchmarks, real network paths, MTU
+
+This section covers the 2.2.0 pass only; sections 1–7 still describe the 2.0/2.1
+architecture, which is unchanged.
+
+Status words are the same as above: **implemented** (compiles), **tested**
+(automated test in this repo), **build-verified** (present in the packaged APK),
+**device-verified** (nothing in this pass is).
+
+### 8.1 Root causes found before changing anything
+
+| Symptom | Actual cause in the 2.1 code |
+|---|---|
+| Theme changes needed a restart | The only apply path ran in `onCreate`; the dialog wrote preferences and the activity re-read them next launch. Colours were resolved as `@color/*` resource ids once, so even a re-run of the applier could not pick up a new palette. |
+| Icon style did nothing | The preference existed in `UiSettings` but no code ever read it; icons were static `TextView`s/`ImageView`s with XML drawables. |
+| Animation controls did nothing | `animationDuration()` was only used by one dialog; no view animation read it, and "off" had no code path. |
+| Only 3 font families | The family map had three entries and `applyTypeface` only handled headings vs body. |
+| Persian/Arabic broke | No layout-direction handling anywhere, and the family list had no Arabic-capable face, so glyphs fell back mid-word without shaping direction. |
+| Large text clipped | 44 fixed `layout_height` values in the panel layouts; at 1.4×+ the text overflowed and panels overlapped. |
+| Benchmarks slow | `BenchmarkEngine` slept a fixed **60 ms between every sample** (`Thread.sleep(60)`) and every probe opened a new socket; units were serialized in small batches. |
+| No VPN/Direct results | There was no `ConnectivityManager` use at all; the "path" was a stored string shown in the UI. |
+| No MTU | Nothing measured it. |
+
+### 8.2 What changed
+
+**Engine** (`engine/`): `ProbeOutcome` (ok/timeout/connection/invalid/protocol),
+`SocketProvider` (per-path socket factories), `BenchmarkConfig` (workers, pacing gap,
+path, socket mode, auto-tuned worker count, cap 16), rewritten `BenchmarkEngine`
+(parallel units on a bounded pool, per-resolver `Pacer`, ETA callback, outcome
+counters), `UnitResult`/`RunSummary` (counters, path label, network summary),
+`DnsProber` (socket reuse, `closeAll`, padded and size probes), `DnsMessage`
+(EDNS0 padding per RFC 7830). New: `NetworkPath`, `NetworkFacts`,
+`NetworkScanner`, `PathRoute` (bind/verify/release, TCP factory socket),
+`MtuDiagnostics`, `ComparisonReport`, `NetworkAdvisor`.
+
+**UI** (`ui/`): `UiSettings` (12 families, 5 icon styles, scale 0.75–2.0, four
+category scales, animation off/fast/standard/slow, three RTL modes, custom font
+path, network path), `IconDrawable` (vector icon set), `Anim`, rewritten
+`ThemeApplier` (full live repaint, categories, RTL, icons, status dots),
+rewritten `SettingsDialog` (live preview with Persian sample, font import,
+instant apply), new `NetworkReportDialog`, rewritten `RunController` (path
+sequence, attempts, comparison), adapters repaint bound rows on change.
+
+**Activity/layouts**: path chips, network scan/state, NET button, MTU button, font
+import, `applyCustomization()` on every change, ETA display, post-run network
+warnings; 44 fixed heights converted to `wrap_content` + `minHeight`, summary
+columns and dividers restored to explicit heights after the conversion exposed
+`View.getDefaultSize` filling the panel.
+
+### 8.3 Benchmark: old vs new, identical conditions
+
+`BenchmarkPerformanceTest` runs the **2.1 scheduler** (kept in test sources as
+`LegacyBenchmark`) and the 2.2 scheduler in the same JVM against three loopback
+DNS servers (127.0.0.1/2/3, one port, 15 ms simulated RTT), same resolvers, same
+targets, same sample count, same timeout, same 4 workers (the 2.1 default):
+
+```
+benchmark: legacy=1156 ms, optimised=468 ms, speedup=2.47x
+           (6 units x 8 samples, 15 ms simulated RTT, 3 resolvers)
+```
+
+The test asserts identical unit counts, identical sample counts per unit, zero
+failures, and that median/p95/jitter stay in the same range under both schedulers,
+so the speedup does not come from dropping measurements. The model: the legacy
+scheduler paid `60 ms + RTT` per sample serially; the new one pays `RTT` because
+per-resolver pacing (15 ms) is shorter than the RTT and units run in parallel.
+With a real 20–80 ms RTT the fixed 60 ms was a 40–75 % overhead per sample, so
+2.5× is a conservative, reproducible figure rather than a best case.
+
+### 8.4 Network paths
+
+- `NetworkScanner` enumerates VPN, Wi-Fi, cellular and underlying networks via
+  `ConnectivityManager` (API-gated active/underlying calls), with capabilities.
+- `PathRoute` binds a path: `bindProcessToNetwork(network)` for UDP (Android has
+  no public per-socket network binding for unconnected UDP) plus
+  `Network.getSocketFactory()` for TCP, then **verifies** with a TCP handshake
+  before the run and restores the previous default afterwards.
+- `RunController` runs the selected path sequence, records one `Attempt` per path
+  with state (measured / unavailable / blocked) and the platform reason, and
+  keeps one `RunSummary` per path plus a `ComparisonReport`.
+- Lockdown/blocked/OEM refusals surface as unavailable with the exception type;
+  nothing is measured through the wrong route to fill a table.
+
+### 8.5 MTU
+
+- Local MTU: `LinkProperties.getMtu()` then `NetworkInterface.getMTU()`
+  (**measured**), with the interface name.
+- Path MTU: DNS queries padded to 1472/1400/1280/1232/1100/900/512 bytes are sent
+  with DF unset; the largest payload that gets a valid answer is reported as a
+  **lower bound** (`ESTIMATED`) with a confidence value. Android does not allow
+  DF/ICMP control on unprivileged sockets, so this is the strongest permitted
+  signal — it is labelled as such in the UI, and `Unknown` with a reason when no
+  probe answers.
+
+### 8.6 Verification for this pass
+
+`./gradlew :app:testDebugUnitTest` — **98 tests, all passing** (48 from 2.1 plus
+50 new). New suites:
+
+| Suite | Covers |
+|---|---|
+| `BenchmarkPerformanceTest` | legacy vs new scheduler (speedup, identical results), concurrency 1/4/8 produces the same measurements, progress + ETA |
+| `NetworkBindingTest` | path enum/labels, `NetworkFacts` selection, binding unavailable/blocked without fabricating results |
+| `MtuDiagnosticsTest` | padded probe sizes, lower-bound semantics, invalid/unavailable paths |
+| `DnsPaddingTest` | RFC 7830 padding length and that the query stays valid |
+| `NetworkFactsTest` / `NetworkAdvisorTest` / `ComparisonReportTest` | network facts, warnings from measurements, per-path ranking and comparison |
+| `UiSettingsTest` | defaults, persistence, all families/icons/animations/RTL modes, custom font path |
+| `ThemeLiveUpdateTest` | palette, typeface weight, RTL, icon swap, animation off and scale applied to a live activity **without recreation** |
+| `CustomizationInteractionTest` | real dialog clicks persist theme/icon/animation/font/direction and notify the activity |
+| `LargeTextLayoutTest` | 2.0× scale portrait and RTL: no collapse, no overlap, lists stay measured |
+| `RunControllerCompareTest` | COMPARE always finishes with one attempt per path and honest states |
+
+Build-verified: APK 2,789,883 bytes, `versionCode=22`, `versionName=2.2.0`,
+sha256 `489b56e42fe8294c3d689da428c830065669de561784ff168a9212cd1c9e57dd`,
+signed with `CN=DNS Console, O=Onlyicing1` (`0f0cec62…397394`), and the new
+classes (`MtuDiagnostics`, `NetworkScanner`, `NetworkReportDialog`, `PathRoute`,
+`IconDrawable`, `ComparisonReport`, `NetworkAdvisor`) are present in `classes.dex`.
+
+### 8.7 Not verified (2.2.0)
+
+- **No device or emulator** (no `/dev/kvm` here): real VPN binding, a real path-MTU
+  sweep against a live gateway, and on-device layout/typography are unverified.
+- Robolectric cannot grant `ACCESS_NETWORK_STATE` results that match a phone, so the
+  compare path is tested for termination and honest states, not for a measured VPN
+  result.
+- Custom TTF/OTF import is tested at the settings level; the system file picker
+  itself was not driven.
+- The `v*` CI workflow still cannot sign without the keystore secret, so the
+  released APK was built and signed locally.

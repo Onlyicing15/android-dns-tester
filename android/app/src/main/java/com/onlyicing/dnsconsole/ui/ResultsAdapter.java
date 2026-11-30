@@ -35,9 +35,15 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
 
     private final List<Row> rows = new ArrayList<>();
     private final OnRowClick onRowClick;
+    private UiSettings settings;
 
     public ResultsAdapter(OnRowClick onRowClick) {
         this.onRowClick = onRowClick;
+    }
+
+    /** Bound rows are repainted per item so scrolled-in rows follow the live theme. */
+    public void setSettings(UiSettings settings) {
+        this.settings = settings;
     }
 
     public void setRows(List<Row> next) {
@@ -88,6 +94,7 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
                 onRowClick.onClick(row);
             }
         });
+        if (settings != null) ThemeApplier.applyAppearance(holder.itemView, settings);
     }
 
     private static String ms(double value) {

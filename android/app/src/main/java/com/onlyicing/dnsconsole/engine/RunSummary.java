@@ -17,10 +17,22 @@ public final class RunSummary {
     public final BenchmarkConfig config;
     public final List<Resolver> resolvers;
     public final List<TargetService> targets;
+    /** Network path the run was actually executed on ("AUTO", "VPN · tun0 · 1280 MTU", ...). */
+    public final String pathLabel;
+    /** Extra context recorded with the run (interfaces, transports, MTU, reachability notes). */
+    public final String networkSummary;
 
     public RunSummary(List<UnitResult> units, List<EdgeResult> edges, boolean cancelled,
                       long startedAt, long durationMs, BenchmarkConfig config,
                       List<Resolver> resolvers, List<TargetService> targets) {
+        this(units, edges, cancelled, startedAt, durationMs, config, resolvers, targets,
+                config == null ? "AUTO" : config.path, "");
+    }
+
+    public RunSummary(List<UnitResult> units, List<EdgeResult> edges, boolean cancelled,
+                      long startedAt, long durationMs, BenchmarkConfig config,
+                      List<Resolver> resolvers, List<TargetService> targets,
+                      String pathLabel, String networkSummary) {
         this.units = Collections.unmodifiableList(new ArrayList<>(units));
         this.edges = Collections.unmodifiableList(new ArrayList<>(edges));
         this.cancelled = cancelled;
@@ -29,6 +41,8 @@ public final class RunSummary {
         this.config = config;
         this.resolvers = Collections.unmodifiableList(new ArrayList<>(resolvers));
         this.targets = Collections.unmodifiableList(new ArrayList<>(targets));
+        this.pathLabel = pathLabel == null ? "AUTO" : pathLabel;
+        this.networkSummary = networkSummary == null ? "" : networkSummary;
     }
 
     public boolean isEmpty() {
@@ -80,5 +94,29 @@ public final class RunSummary {
             if (target.key.equals(targetKey)) return target;
         }
         return null;
+    }
+
+    public int timeouts() {
+        int total = 0;
+        for (UnitResult unit : units) total += unit.timeouts;
+        return total;
+    }
+
+    public int connectionFailures() {
+        int total = 0;
+        for (UnitResult unit : units) total += unit.connectionFailures;
+        return total;
+    }
+
+    public int invalidReplies() {
+        int total = 0;
+        for (UnitResult unit : units) total += unit.invalidReplies;
+        return total;
+    }
+
+    public int successes() {
+        int total = 0;
+        for (UnitResult unit : units) total += unit.samples.size();
+        return total;
     }
 }

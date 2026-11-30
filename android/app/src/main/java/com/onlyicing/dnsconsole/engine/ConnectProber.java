@@ -10,7 +10,9 @@ import java.util.List;
  * Measures how long it takes to open a TCP connection to a service endpoint.
  *
  * <p>The hostname is resolved through the platform resolver first and the clock starts
- * only afterwards, so this measures the network path to the endpoint and nothing else.</p>
+ * only afterwards, so this measures the network path to the endpoint and nothing else.
+ * Sockets come from the run's {@link SocketProvider} so the endpoint test traverses the
+ * same VPN/Direct path as the DNS samples.</p>
  */
 public final class ConnectProber implements BenchmarkEngine.EdgeProber {
 
@@ -41,8 +43,9 @@ public final class ConnectProber implements BenchmarkEngine.EdgeProber {
             String bestAddress = null;
             for (InetAddress address : addresses) {
                 if (usedAddress != null && !usedAddress.equals(address.getHostAddress())) continue;
-                Socket socket = new Socket();
+                Socket socket = null;
                 try {
+                    socket = config.sockets == null ? new Socket() : config.sockets.newTcpSocket();
                     socket.setTcpNoDelay(true);
                     long start = System.nanoTime();
                     socket.connect(new InetSocketAddress(address, target.port), config.timeoutMs);
@@ -51,10 +54,12 @@ public final class ConnectProber implements BenchmarkEngine.EdgeProber {
                 } catch (Exception e) {
                     lastError = DnsProber.shortMessage(e);
                 } finally {
-                    try {
-                        socket.close();
-                    } catch (Exception ignored) {
-                        // nothing to release
+                    if (socket != null) {
+                        try {
+                            socket.close();
+                        } catch (Exception ignored) {
+                            // nothing to release
+                        }
                     }
                 }
                 if (best >= 0) break;
@@ -67,7 +72,7 @@ public final class ConnectProber implements BenchmarkEngine.EdgeProber {
             }
             if (i + 1 < attempts) {
                 try {
-                    Thread.sleep(BenchmarkConfig.GAP_MS);
+                    Thread.sleep(Math.max(config.gapMs, BenchmarkConfig.MIN_RESOLVER_INTERVAL_MS));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;

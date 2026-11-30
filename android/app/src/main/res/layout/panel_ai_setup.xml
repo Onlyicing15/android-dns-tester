@@ -131,7 +131,8 @@
             <TextView
                 android:id="@+id/ai_run"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_height="wrap_content"
+                android:minHeight="28dp"
                 android:background="@drawable/bg_button_primary"
                 android:gravity="center"
                 android:letterSpacing="0.06"

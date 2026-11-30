@@ -70,13 +70,15 @@
 
                 <LinearLayout
                     android:layout_width="wrap_content"
-                    android:layout_height="25dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="25dp"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/proto_udp"
                         android:layout_width="wrap_content"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:background="@drawable/bg_chip_on"
                         android:gravity="center"
                         android:paddingStart="10dp"
@@ -89,7 +91,8 @@
                     <TextView
                         android:id="@+id/proto_tcp"
                         android:layout_width="wrap_content"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:layout_marginStart="3dp"
                         android:background="@drawable/bg_chip_off"
                         android:gravity="center"
@@ -123,14 +126,16 @@
 
                 <LinearLayout
                     android:layout_width="wrap_content"
-                    android:layout_height="25dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="25dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/samples_minus"
                         android:layout_width="24dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:background="@drawable/bg_button_ghost"
                         android:gravity="center"
                         android:text="−"
@@ -140,7 +145,8 @@
                     <TextView
                         android:id="@+id/samples_value"
                         android:layout_width="32dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:fontFamily="monospace"
                         android:gravity="center"
                         android:text="8"
@@ -150,7 +156,8 @@
                     <TextView
                         android:id="@+id/samples_plus"
                         android:layout_width="24dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:background="@drawable/bg_button_ghost"
                         android:gravity="center"
                         android:text="+"
@@ -181,14 +188,16 @@
 
                 <LinearLayout
                     android:layout_width="wrap_content"
-                    android:layout_height="25dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="25dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/timeout_minus"
                         android:layout_width="24dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:background="@drawable/bg_button_ghost"
                         android:gravity="center"
                         android:text="−"
@@ -198,7 +207,8 @@
                     <TextView
                         android:id="@+id/timeout_value"
                         android:layout_width="40dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:fontFamily="monospace"
                         android:gravity="center"
                         android:text="2.0s"
@@ -208,7 +218,8 @@
                     <TextView
                         android:id="@+id/timeout_plus"
                         android:layout_width="24dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:background="@drawable/bg_button_ghost"
                         android:gravity="center"
                         android:text="+"
@@ -239,14 +250,16 @@
 
                 <LinearLayout
                     android:layout_width="wrap_content"
-                    android:layout_height="25dp"
+                    android:layout_height="wrap_content"
+                    android:minHeight="25dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/workers_minus"
                         android:layout_width="24dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:background="@drawable/bg_button_ghost"
                         android:gravity="center"
                         android:text="−"
@@ -256,7 +269,8 @@
                     <TextView
                         android:id="@+id/workers_value"
                         android:layout_width="28dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:fontFamily="monospace"
                         android:gravity="center"
                         android:text="4"
@@ -266,7 +280,8 @@
                     <TextView
                         android:id="@+id/workers_plus"
                         android:layout_width="24dp"
-                        android:layout_height="25dp"
+                        android:layout_height="wrap_content"
+                        android:minHeight="25dp"
                         android:background="@drawable/bg_button_ghost"
                         android:gravity="center"
                         android:text="+"
@@ -285,7 +300,8 @@
             <CheckBox
                 android:id="@+id/connect_toggle"
                 android:layout_width="wrap_content"
-                android:layout_height="25dp"
+                android:layout_height="wrap_content"
+                android:minHeight="25dp"
                 android:buttonTint="@color/accent"
                 android:checked="true"
                 android:gravity="center_vertical"
@@ -296,4 +312,97 @@
                 android:textSize="9sp" />
         </LinearLayout>
     </HorizontalScrollView>
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fillViewport="false"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingTop="0dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="4dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:letterSpacing="0.1"
+                android:text="NETWORK"
+                android:textColor="@color/text_faint"
+                android:textSize="7sp" />
+
+            <TextView
+                android:id="@+id/path_auto"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_chip_on"
+                android:gravity="center"
+                android:minHeight="22dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="AUTO"
+                android:textColor="@color/text"
+                android:textSize="8.5sp" />
+
+            <TextView
+                android:id="@+id/path_vpn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:background="@drawable/bg_chip_off"
+                android:gravity="center"
+                android:minHeight="22dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="VPN"
+                android:textColor="@color/text_dim"
+                android:textSize="8.5sp" />
+
+            <TextView
+                android:id="@+id/path_direct"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:background="@drawable/bg_chip_off"
+                android:gravity="center"
+                android:minHeight="22dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="DIRECT"
+                android:textColor="@color/text_dim"
+                android:textSize="8.5sp" />
+
+            <TextView
+                android:id="@+id/path_compare"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:background="@drawable/bg_chip_off"
+                android:gravity="center"
+                android:minHeight="22dp"
+                android:paddingStart="9dp"
+                android:paddingEnd="9dp"
+                android:text="COMPARE"
+                android:textColor="@color/text_dim"
+                android:textSize="8.5sp" />
+
+            <TextView
+                android:id="@+id/path_state"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:maxWidth="220dp"
+                android:text="scanning…"
+                android:textColor="@color/text_faint"
+                android:textSize="7.5sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
 </LinearLayout>

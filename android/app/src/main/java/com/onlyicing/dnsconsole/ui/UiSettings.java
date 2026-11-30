@@ -3,16 +3,22 @@ package com.onlyicing.dnsconsole.ui;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
 
+import java.io.File;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * Persisted appearance and workspace preferences. Every option has a concrete,
- * bounded effect; the app never re-themes resources at runtime (that would break
- * state lists), instead {@link ThemeApplier} repaints the inflated view tree.
+ * Persisted appearance and workspace preferences. Every option has a concrete, bounded
+ * effect; the app never re-themes resources at runtime (that would break state lists),
+ * instead {@link ThemeApplier} repaints the inflated view tree, which is why a theme change
+ * needs no Activity recreation.
  */
 public final class UiSettings {
 
@@ -27,6 +33,32 @@ public final class UiSettings {
     public static final String[] THEMES = {
             THEME_GRAPHITE, THEME_MIDNIGHT, THEME_FOREST, THEME_VIOLET, THEME_CARBON,
             THEME_AMBER, THEME_CUSTOM};
+
+    /** Text categories that get an independent size multiplier. */
+    public static final String SCALE_BODY = "body";
+    public static final String SCALE_HEADING = "heading";
+    public static final String SCALE_METRIC = "metric";
+    public static final String SCALE_LOG = "log";
+    public static final String[] SCALE_CATEGORIES = {SCALE_BODY, SCALE_HEADING, SCALE_METRIC, SCALE_LOG};
+
+    public static final float FONT_SCALE_MIN = 0.75f;
+    public static final float FONT_SCALE_MAX = 2.00f;
+    public static final float CATEGORY_SCALE_MIN = 0.80f;
+    public static final float CATEGORY_SCALE_MAX = 1.50f;
+    /** Hard ceiling so no combination can request an absurd size. */
+    public static final float EFFECTIVE_SCALE_MAX = 2.40f;
+
+    /**
+     * Real families available on Android, in addition to any imported font. Ids are stable
+     * (they are persisted); labels are only for display.
+     */
+    public static final String[] FONT_FAMILIES = {
+            "sans", "condensed", "light", "medium", "black", "serif", "mono",
+            "serif-mono", "casual", "cursive", "smallcaps", "custom"};
+
+    public static final String[] ICON_STYLES = {"dots", "squares", "rings", "bars", "diamonds"};
+    public static final String[] ANIMATIONS = {"off", "fast", "standard", "slow"};
+    public static final String[] RTL_MODES = {"auto", "ltr", "rtl"};
 
     public static final class Palette {
         public final int bg, chrome, panel, panelHead, border, borderSoft;
@@ -96,9 +128,14 @@ public final class UiSettings {
     public static final String PANEL_RESULTS = "results";
     public static final String PANEL_LOG = "log";
 
+    /** Typefaces are expensive; resolve each family once per process. */
+    private static final Map<String, Typeface> TYPEFACE_CACHE = new HashMap<>();
+
     private final SharedPreferences prefs;
+    private final Context context;
 
     public UiSettings(Context context) {
+        this.context = context.getApplicationContext();
         this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
@@ -127,11 +164,26 @@ public final class UiSettings {
     }
 
     public float fontScale() {
-        return clamp(prefs.getFloat("font_scale", 1f), 0.85f, 1.30f);
+        return clamp(prefs.getFloat("font_scale", 1f), FONT_SCALE_MIN, FONT_SCALE_MAX);
     }
 
     public void setFontScale(float value) {
-        prefs.edit().putFloat("font_scale", clamp(value, 0.85f, 1.30f)).apply();
+        prefs.edit().putFloat("font_scale", clamp(value, FONT_SCALE_MIN, FONT_SCALE_MAX)).apply();
+    }
+
+    /** Per-category multiplier applied on top of {@link #fontScale()}. */
+    public float categoryScale(String category) {
+        return clamp(prefs.getFloat("scale_" + category, 1f), CATEGORY_SCALE_MIN, CATEGORY_SCALE_MAX);
+    }
+
+    public void setCategoryScale(String category, float value) {
+        prefs.edit().putFloat("scale_" + category,
+                clamp(value, CATEGORY_SCALE_MIN, CATEGORY_SCALE_MAX)).apply();
+    }
+
+    /** Final multiplier used for one text category, clamped to a readable maximum. */
+    public float effectiveScale(String category) {
+        return Math.min(EFFECTIVE_SCALE_MAX, fontScale() * categoryScale(category));
     }
 
     public String fontFamily() {
@@ -193,12 +245,125 @@ public final class UiSettings {
         return !"off".equals(animation());
     }
 
+    /** Duration in milliseconds; 0 when animations are disabled. */
     public long animationDuration() {
-        String a = animation();
-        if ("off".equals(a)) return 0L;
-        if ("fast".equals(a)) return 90L;
-        if ("slow".equals(a)) return 320L;
-        return 170L;
+        switch (animation()) {
+            case "off": return 0L;
+            case "fast": return 80L;
+            case "slow": return 300L;
+            default: return 150L;
+        }
+    }
+
+    public String rtlMode() {
+        return prefs.getString("rtl", "auto");
+    }
+
+    public void setRtlMode(String value) {
+        prefs.edit().putString("rtl", value).apply();
+    }
+
+    /** True when the workspace should lay out right-to-left. */
+    public boolean isRtl() {
+        String mode = rtlMode();
+        if ("rtl".equals(mode)) return true;
+        if ("ltr".equals(mode)) return false;
+        return context.getResources().getConfiguration().getLayoutDirection()
+                == android.view.View.LAYOUT_DIRECTION_RTL;
+    }
+
+    public String customFontPath() {
+        return prefs.getString("custom_font_path", "");
+    }
+
+    public String customFontName() {
+        return prefs.getString("custom_font_name", "");
+    }
+
+    public void setCustomFont(String path, String name) {
+        prefs.edit().putString("custom_font_path", path == null ? "" : path)
+                .putString("custom_font_name", name == null ? "" : name).apply();
+        TYPEFACE_CACHE.clear();
+    }
+
+    public boolean hasCustomFont() {
+        String path = customFontPath();
+        return !path.isEmpty() && new File(path).isFile();
+    }
+
+    /**
+     * Resolves a font family id to a usable typeface. A missing or unreadable imported font
+     * falls back to the system sans face instead of crashing or silently blanking text.
+     */
+    public Typeface typeface(String familyId, int style) {
+        String id = familyId == null ? "sans" : familyId;
+        String cacheKey = id + "#" + style;
+        synchronized (TYPEFACE_CACHE) {
+            Typeface cached = TYPEFACE_CACHE.get(cacheKey);
+            if (cached != null) return cached;
+            Typeface resolved = resolve(id, style);
+            TYPEFACE_CACHE.put(cacheKey, resolved);
+            return resolved;
+        }
+    }
+
+    private Typeface resolve(String id, int style) {
+        switch (id) {
+            case "condensed": return Typeface.create("sans-serif-condensed", style);
+            case "light": return Typeface.create("sans-serif-light", style);
+            case "medium": return Typeface.create("sans-serif-medium", style);
+            case "black": return Typeface.create("sans-serif-black", style);
+            case "serif": return Typeface.create(Typeface.SERIF, style);
+            case "mono": return Typeface.create(Typeface.MONOSPACE, style);
+            case "serif-mono": return Typeface.create("serif-monospace", style);
+            case "casual": return Typeface.create("casual", style);
+            case "cursive": return Typeface.create("cursive", style);
+            case "smallcaps": return Typeface.create("sans-serif-smallcaps", style);
+            case "custom": {
+                String path = customFontPath();
+                try {
+                    if (!path.isEmpty() && new File(path).isFile()) {
+                        Typeface custom = Typeface.createFromFile(path);
+                        if (custom != null) return Typeface.create(custom, style);
+                    }
+                } catch (RuntimeException ignored) {
+                    // corrupt or unsupported font file: fall through to the system face
+                }
+                return Typeface.create(Typeface.SANS_SERIF, style);
+            }
+            default: return Typeface.create(Typeface.SANS_SERIF, style);
+        }
+    }
+
+    public Typeface bodyTypeface() {
+        return typeface(fontFamily(), "bold".equals(fontWeight()) ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    public Typeface numericTypeface() {
+        return typeface(numericFont(), Typeface.NORMAL);
+    }
+
+    public static String fontLabel(String id) {
+        switch (id) {
+            case "sans": return "System";
+            case "condensed": return "Condensed";
+            case "light": return "Light";
+            case "medium": return "Medium";
+            case "black": return "Black";
+            case "serif": return "Serif";
+            case "mono": return "Mono";
+            case "serif-mono": return "Serif mono";
+            case "casual": return "Casual";
+            case "cursive": return "Cursive";
+            case "smallcaps": return "Small caps";
+            case "custom": return "Imported…";
+            default: return id;
+        }
+    }
+
+    /** Icons the app can draw, as a list of style ids the user can pick. */
+    public String[] iconStyles() {
+        return ICON_STYLES.clone();
     }
 
     public Set<String> hiddenPanels() {
@@ -243,6 +408,15 @@ public final class UiSettings {
         prefs.edit().putString("test_preset", value).apply();
     }
 
+    /** Last network path the user selected, persisted so a restart keeps the choice. */
+    public String networkPath() {
+        return prefs.getString("network_path", "AUTO");
+    }
+
+    public void setNetworkPath(String value) {
+        prefs.edit().putString("network_path", value).apply();
+    }
+
     public Palette palette() {
         switch (theme()) {
             case THEME_MIDNIGHT:
@@ -276,14 +450,14 @@ public final class UiSettings {
         int bg = customBg();
         int panel = customPanel();
         int accent = customAccent();
-        int text = Color.luminance(bg) < 0.5f ? 0xFFF2F6FC : 0xFF0B1117;
+        int text = contrastText(bg);
         int dim = blend(text, panel, 0.42f);
         int faint = blend(text, panel, 0.64f);
         int border = blend(panel, text, 0.14f);
         int borderSoft = blend(panel, text, 0.08f);
         int head = blend(panel, text, 0.05f);
         int accentSoft = blend(panel, accent, 0.24f);
-        int onAccent = Color.luminance(accent) > 0.55f ? 0xFF07121F : 0xFFFFFFFF;
+        int onAccent = contrastText(accent);
         int input = blend(panel, bg, 0.45f);
         int chrome = blend(bg, 0xFF000000, 0.25f);
         return new Palette(bg, chrome, panel, head, border, borderSoft, text, dim, faint,
@@ -291,8 +465,28 @@ public final class UiSettings {
                 blend(panel, bg, 0.3f));
     }
 
+    /** Picks a readable foreground for a background instead of assuming dark or light. */
+    public static int contrastText(int background) {
+        double luminance = relativeLuminance(background);
+        return luminance > 0.5 ? 0xFF0B1117 : 0xFFF2F6FC;
+    }
+
+    /** WCAG relative luminance, used for contrast-derived text and icon colors. */
+    public static double relativeLuminance(int color) {
+        double r = channel(Color.red(color));
+        double g = channel(Color.green(color));
+        double b = channel(Color.blue(color));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    private static double channel(int value) {
+        double c = value / 255.0;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
     public void reset() {
         prefs.edit().clear().apply();
+        TYPEFACE_CACHE.clear();
     }
 
     public static int blend(int from, int to, float amount) {
@@ -306,5 +500,9 @@ public final class UiSettings {
 
     private static float clamp(float value, float min, float max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    static String normalizeLabel(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
     }
 }

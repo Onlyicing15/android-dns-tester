@@ -42,7 +42,8 @@
         <TextView
             android:id="@+id/result_history"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
             android:gravity="center"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
@@ -53,7 +54,8 @@
         <TextView
             android:id="@+id/result_export"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
             android:gravity="center"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
@@ -64,7 +66,8 @@
         <TextView
             android:id="@+id/result_sort"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
             android:gravity="center"
             android:paddingStart="8dp"
             android:paddingEnd="6dp"
@@ -75,7 +78,8 @@
 
     <HorizontalScrollView
         android:layout_width="match_parent"
-        android:layout_height="28dp"
+        android:layout_height="wrap_content"
+        android:minHeight="28dp"
         android:scrollbars="none">
 
         <LinearLayout
@@ -90,7 +94,8 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="19dp"
+        android:layout_height="wrap_content"
+        android:minHeight="19dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="8dp"

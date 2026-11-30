@@ -20,7 +20,7 @@ Python, no local HTTP server. It resolves DNS itself with raw UDP/TCP packets
 interpreter and no renderer process to lose.
 
 Download the latest signed APK from the
-[**Releases page**](https://github.com/Onlyicing1/Dns/releases/latest):
+[**Releases page**](https://github.com/Onlyicing15/android-dns-tester/releases/latest):
 
 1. Open the Releases page on your phone and download `dns-console-*.apk`.
 2. Tap the file and allow "Install unknown apps" for your browser when prompted.
@@ -46,6 +46,41 @@ device screenshot.)*
   answered at least 90% of probes; eligible resolvers are ordered by median, then
   jitter, then failure rate. There is no synthetic 0–100 score.
 
+### Network paths: AUTO / VPN / DIRECT / COMPARE
+
+The path chips above the workspace pick a real Android `Network`, not a label.
+**AUTO** uses the default network, **VPN** the active VPN, **DIRECT** an underlying
+non-VPN network, and **COMPARE** runs the same resolvers and targets on both and
+keeps the two result tables side by side. Sockets are bound per path (process
+binding plus the network's socket factory for TCP) and each binding is verified
+with a TCP handshake before measuring, so a Direct run can never silently go
+through the VPN. A path that the platform refuses is reported as unavailable with
+the reason instead of producing numbers.
+
+### MTU diagnostics
+
+**NET → MTU** shows the local interface MTU (measured from `LinkProperties`), a
+path-MTU lower bound from an EDNS0-padding DNS payload sweep, the VPN-vs-Direct
+comparison, and the methodology, destination, confidence and limitations of each
+number. Values that cannot be measured are shown as **Unknown** with a reason —
+nothing is estimated silently.
+
+### Network report
+
+**NET** combines DNS median, TCP connect, jitter, failure rate, stability, MTU and
+the recorded network context (interface, VPN flag, path) into one comparison view,
+with per-path resolver ranking, a run timeline and warnings derived from the
+measurements. The whole comparison can be copied or exported.
+
+### Customization
+
+Theme, palette and density changes apply instantly without recreating the
+activity — the workspace, the open dialog and the network report all repaint in
+place. Icon style really swaps the icon set, animation style has a working *off*,
+there are 12 font families plus TTF/OTF import, RTL modes for Persian/Arabic, and
+text scaling from 0.75× to 2.00× with separate heading/body/numeric/caption sizes.
+Every option is previewed in the dialog and persisted.
+
 The full explanation, the crash root cause and the verification matrix are in
 [**REPORT.md**](REPORT.md).
 
@@ -60,19 +95,20 @@ of the page scrolling; landscape/tablet layouts use extra columns.
 
 ```bash
 cd android
-./gradlew :app:testDebugUnitTest    # 34 JVM tests (engine + activity + layout renders)
+./gradlew :app:testDebugUnitTest    # 98 JVM tests (engine, network, theme, layout)
 ./gradlew :app:assembleRelease      # signed APK, needs JDK 17 + Android SDK 34
 ```
 
-Pushing a tag like `v2.1.0` (or running the **Android Release** workflow by hand)
+Pushing a tag like `v2.2.0` (or running the **Android Release** workflow by hand)
 builds the APK and attaches it to a GitHub Release.
 
 Notes:
 
-- Requires Android 7.0 (API 24) or newer; one universal APK, 2.7 MB.
-- The APK is signed with a public keystore committed in `android/keystore/` so CI
-  can sign without repository secrets. Only install builds from this repository's
-  Releases page; see `android/keystore.properties` for the trade-off.
+- Requires Android 7.0 (API 24) or newer; one universal APK, 2.8 MB.
+- The APK is signed with the local release key (`android/keystore.properties`,
+  gitignored). The `v*` CI workflow builds and tests, but signing there needs the
+  keystore supplied as a repository secret. Only install builds from this
+  repository's Releases page.
 - The desktop/Termux web console below is unchanged and still runs
   `advanced_core.py`; the Android app no longer bundles it.
 

@@ -33,10 +33,15 @@ public final class ResolverAdapter extends RecyclerView.Adapter<ResolverAdapter.
 
     private final List<Item> items = new ArrayList<>();
     private final OnChange onChange;
+    private UiSettings settings;
 
     public ResolverAdapter(List<Item> initial, OnChange onChange) {
         this.items.addAll(initial);
         this.onChange = onChange;
+    }
+
+    public void setSettings(UiSettings settings) {
+        this.settings = settings;
     }
 
     public List<Resolver> selected() {
@@ -86,6 +91,7 @@ public final class ResolverAdapter extends RecyclerView.Adapter<ResolverAdapter.
         holder.address.setText(address);
         holder.provider.setText(item.resolver.provider);
         holder.check.setChecked(item.selected);
+        if (settings != null) ThemeApplier.applyAppearance(holder.itemView, settings);
         holder.itemView.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

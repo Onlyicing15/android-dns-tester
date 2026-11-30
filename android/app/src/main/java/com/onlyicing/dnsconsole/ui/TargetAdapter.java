@@ -37,10 +37,15 @@ public final class TargetAdapter extends RecyclerView.Adapter<TargetAdapter.Hold
     private final List<Item> items = new ArrayList<>();
     private final OnChange onChange;
     private RunSummary summary;
+    private UiSettings settings;
 
     public TargetAdapter(List<Item> initial, OnChange onChange) {
         this.items.addAll(initial);
         this.onChange = onChange;
+    }
+
+    public void setSettings(UiSettings settings) {
+        this.settings = settings;
     }
 
     public List<TargetService> selected() {
@@ -110,6 +115,7 @@ public final class TargetAdapter extends RecyclerView.Adapter<TargetAdapter.Hold
             holder.edge.setText("✕");
             holder.edgeLabel.setText("unreachable");
         }
+        if (settings != null) ThemeApplier.applyAppearance(holder.itemView, settings);
     }
 
     @Override

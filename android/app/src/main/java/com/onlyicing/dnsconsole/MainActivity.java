@@ -30,7 +30,15 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.onlyicing.dnsconsole.engine.AiClient;
 import com.onlyicing.dnsconsole.engine.BenchmarkConfig;
 import com.onlyicing.dnsconsole.engine.Catalog;
+import com.onlyicing.dnsconsole.engine.ComparisonReport;
 import com.onlyicing.dnsconsole.engine.Diagnostics;
+import com.onlyicing.dnsconsole.engine.DnsProber;
+import com.onlyicing.dnsconsole.engine.MtuDiagnostics;
+import com.onlyicing.dnsconsole.engine.NetworkAdvisor;
+import com.onlyicing.dnsconsole.engine.NetworkFacts;
+import com.onlyicing.dnsconsole.engine.NetworkPath;
+import com.onlyicing.dnsconsole.engine.NetworkScanner;
+import com.onlyicing.dnsconsole.engine.PathRoute;
 import com.onlyicing.dnsconsole.engine.EdgeResult;
 import com.onlyicing.dnsconsole.engine.LogBus;
 import com.onlyicing.dnsconsole.engine.Ranking;
@@ -39,9 +47,11 @@ import com.onlyicing.dnsconsole.engine.ResultRow;
 import com.onlyicing.dnsconsole.engine.RunSummary;
 import com.onlyicing.dnsconsole.engine.TargetService;
 import com.onlyicing.dnsconsole.engine.UnitResult;
+import com.onlyicing.dnsconsole.ui.Anim;
 import com.onlyicing.dnsconsole.ui.DnsManagerDialog;
 import com.onlyicing.dnsconsole.ui.HistoryStore;
 import com.onlyicing.dnsconsole.ui.ModelBrowserDialog;
+import com.onlyicing.dnsconsole.ui.NetworkReportDialog;
 import com.onlyicing.dnsconsole.ui.ResolverAdapter;
 import com.onlyicing.dnsconsole.ui.ResolverStore;
 import com.onlyicing.dnsconsole.ui.ResultsAdapter;
@@ -53,6 +63,8 @@ import com.onlyicing.dnsconsole.ui.ThemeApplier;
 import com.onlyicing.dnsconsole.ui.UiSettings;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -83,7 +95,16 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private ResolverStore resolverStore;
     private HistoryStore history;
     private DnsManagerDialog dnsManager;
+    private SettingsDialog settingsDialog;
+    private NetworkReportDialog networkReport;
     private static final int REQ_IMPORT_LIST = 4711;
+    private static final int REQ_IMPORT_FONT = 4712;
+
+    private NetworkFacts lastFacts = NetworkFacts.unavailable("not scanned yet");
+    private MtuDiagnostics.Result vpnMtu;
+    private MtuDiagnostics.Result directMtu;
+    private String vpnPathState = "";
+    private String directPathState = "";
 
     private View statusDot;
     private TextView statusText;
@@ -170,7 +191,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         ThemeApplier.applyFull(this, ui);
 
         Object retained = getLastCustomNonConfigurationInstance();
-        controller = retained instanceof RunController ? (RunController) retained : new RunController();
+        controller = retained instanceof RunController ? (RunController) retained
+                : new RunController(getApplicationContext());
         controller.attach(this);
 
         bindViews();
@@ -182,7 +204,13 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         setupLog();
         setupAi();
         setupTools();
+        setupNetworkPath();
         updateConfigUi();
+        if (resolverAdapter != null) resolverAdapter.setSettings(ui);
+        if (targetAdapter != null) targetAdapter.setSettings(ui);
+        if (resultsAdapter != null) resultsAdapter.setSettings(ui);
+        applyCustomization();
+        refreshNetworkState();
 
         TextView version = findViewById(R.id.rail_version);
         version.setText("v" + BuildConfig.VERSION_NAME);
@@ -273,7 +301,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
 
     private void styleNav(int id, boolean selected) {
         TextView view = findViewById(id);
-        view.setTextColor(ContextCompat.getColor(this, selected ? R.color.text : R.color.text_dim));
+        UiSettings.Palette palette = ui.palette();
+        view.setTextColor(selected ? palette.text : palette.textDim);
         if (selected) {
             view.setBackgroundResource(R.drawable.bg_rail_item_on);
         } else {
@@ -509,8 +538,9 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         TextView tcpView = findViewById(R.id.proto_tcp);
         udp.setBackgroundResource(tcp ? R.drawable.bg_chip_off : R.drawable.bg_chip_on);
         tcpView.setBackgroundResource(tcp ? R.drawable.bg_chip_on : R.drawable.bg_chip_off);
-        udp.setTextColor(ContextCompat.getColor(this, tcp ? R.color.text_dim : R.color.text));
-        tcpView.setTextColor(ContextCompat.getColor(this, tcp ? R.color.text : R.color.text_dim));
+        UiSettings.Palette palette = ui.palette();
+        udp.setTextColor(tcp ? palette.textDim : palette.text);
+        tcpView.setTextColor(tcp ? palette.text : palette.textDim);
 
         ((TextView) findViewById(R.id.samples_value)).setText(String.valueOf(samples));
         ((TextView) findViewById(R.id.timeout_value))
@@ -676,21 +706,283 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 showHistory();
             }
         });
+        View network = findViewById(R.id.btn_network);
+        if (network != null) {
+            network.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openNetworkReport();
+                }
+            });
+        }
     }
 
     private void openSettings() {
-        new SettingsDialog(this, ui, new SettingsDialog.Listener() {
+        settingsDialog = new SettingsDialog(this, ui, new SettingsDialog.Listener() {
             @Override
-            public void onDismiss() {
-                recreate();
+            public void onAppearanceChanged() {
+                applyCustomization();
             }
-        }).show();
+
+            @Override
+            public void onRequestFont(SettingsDialog dialog) {
+                pickFont();
+            }
+        });
+        settingsDialog.show();
+    }
+
+    /**
+     * Repaints the live view tree from the current settings. No Activity recreation: the
+     * workspace, the navigation rail, the open settings dialog and the network report all
+     * update in place.
+     */
+    private void applyCustomization() {
+        ThemeApplier.applyFull(this, ui);
+        if (resolverAdapter != null) resolverAdapter.notifyDataSetChanged();
+        if (targetAdapter != null) targetAdapter.notifyDataSetChanged();
+        if (resultsAdapter != null) resultsAdapter.notifyDataSetChanged();
+        // Both dialogs repaint from the same settings: the customization hub rebuilds its own
+        // preview, the network report re-reads the data and re-themes itself.
+        if (networkReport != null && networkReport.isShowing()) updateNetworkReportData();
+    }
+
+    /** Network path selection: the chips here decide how the next run is routed. */
+    private void setupNetworkPath() {
+        int[] ids = {R.id.path_auto, R.id.path_vpn, R.id.path_direct, R.id.path_compare};
+        String[] values = {"AUTO", "VPN", "DIRECT", "COMPARE"};
+        for (int i = 0; i < ids.length; i++) {
+            final String value = values[i];
+            View chip = findViewById(ids[i]);
+            if (chip == null) continue;
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    ui.setNetworkPath(value);
+                    updatePathChips();
+                    refreshNetworkState();
+                    LogBus.log("INFO", "network path selected: " + value);
+                }
+            });
+        }
+        updatePathChips();
+    }
+
+    private void updatePathChips() {
+        int[] ids = {R.id.path_auto, R.id.path_vpn, R.id.path_direct, R.id.path_compare};
+        String[] values = {"AUTO", "VPN", "DIRECT", "COMPARE"};
+        String current = ui.networkPath();
+        for (int i = 0; i < ids.length; i++) {
+            TextView chip = findViewById(ids[i]);
+            if (chip == null) continue;
+            boolean on = values[i].equalsIgnoreCase(current);
+            chip.setBackgroundResource(on ? R.drawable.bg_chip_on : R.drawable.bg_chip_off);
+            chip.setTextColor(ui.palette().accent);
+            chip.setAlpha(on ? 1f : 0.75f);
+            ThemeApplier.applyAppearance(chip, ui);
+        }
+    }
+
+    /** Scans the networks off the main thread and shows what is actually available. */
+    private void refreshNetworkState() {
+        final TextView state = findViewById(R.id.path_state);
+        if (state != null) state.setText("scanning…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final NetworkFacts facts = NetworkScanner.scan(MainActivity.this);
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        lastFacts = facts;
+                        if (state != null) state.setText(networkLine(facts, ui.networkPath()));
+                        updateNetworkReportData();
+                    }
+                });
+            }
+        }, "net-scan").start();
+    }
+
+    private static String networkLine(NetworkFacts facts, String path) {
+        if (facts == null || !facts.available) {
+            return "network state unavailable" + (facts == null || facts.reason.isEmpty()
+                    ? "" : " (" + facts.reason + ")");
+        }
+        NetworkPath requested = NetworkPath.fromId(path);
+        if (requested == NetworkPath.COMPARE) {
+            return (facts.hasVpn() ? "VPN ok" : "no VPN")
+                    + " · " + (facts.hasDirect() ? "direct ok" : "no direct");
+        }
+        if (requested == NetworkPath.VPN) {
+            NetworkFacts.PathInfo vpn = facts.vpn();
+            return vpn == null ? "VPN: unavailable" : "VPN: " + vpn.mtuText();
+        }
+        if (requested == NetworkPath.DIRECT) {
+            NetworkFacts.PathInfo direct = facts.direct();
+            return direct == null ? "Direct: unavailable" : "Direct: " + direct.describe();
+        }
+        return facts.summary();
+    }
+
+    private void pickFont() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype"});
+        startActivityForResult(intent, REQ_IMPORT_FONT);
+    }
+
+    /** Copies the chosen TTF/OTF into app-private storage and verifies it can be loaded. */
+    private void importFont(Uri uri) {
+        InputStream in = null;
+        FileOutputStream out = null;
+        try {
+            File dir = new File(getFilesDir(), "fonts");
+            if (!dir.isDirectory() && !dir.mkdirs()) {
+                toast("Could not create the font directory");
+                return;
+            }
+            String name = uri.getLastPathSegment();
+            if (name == null || name.trim().isEmpty()) name = "imported-font";
+            File file = new File(dir, name.replaceAll("[^A-Za-z0-9._-]", "_"));
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) {
+                toast("Could not read that font");
+                return;
+            }
+            out = new FileOutputStream(file);
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+            out.close();
+            out = null;
+            android.graphics.Typeface typeface = android.graphics.Typeface.createFromFile(file);
+            if (typeface == null) throw new IllegalStateException("unreadable font");
+            ui.setCustomFont(file.getAbsolutePath(), name);
+            ui.setFontFamily("custom");
+            if (settingsDialog != null && settingsDialog.isShowing()) settingsDialog.refreshAppearance();
+            applyCustomization();
+            LogBus.log("INFO", "font imported: " + name + " (" + file.length() + " bytes)");
+            toast("Font imported: " + name);
+        } catch (Exception e) {
+            LogBus.log("ERROR", "font import failed: " + e);
+            toast("Could not import that font");
+        } finally {
+            try {
+                if (out != null) out.close();
+            } catch (Exception ignored) {
+            }
+            try {
+                if (in != null) in.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void openNetworkReport() {
+        networkReport = new NetworkReportDialog(this, ui, new NetworkReportDialog.Listener() {
+            @Override
+            public void onMeasureMtu(NetworkPath path) {
+                measureMtu(path);
+            }
+
+            @Override
+            public void onRunCompare() {
+                if (running) {
+                    toast("A test is already running");
+                    return;
+                }
+                networkReport.dismiss();
+                ui.setNetworkPath("COMPARE");
+                updatePathChips();
+                startRun();
+            }
+
+            @Override
+            public void onCopy(String label, String text) {
+                copy(label, text);
+            }
+        });
+        updateNetworkReportData();
+        networkReport.show();
+        Anim.windowEnter(networkReport.getWindow(), ui.animationDuration());
+    }
+
+    private void updateNetworkReportData() {
+        if (networkReport == null) return;
+        List<RunSummary> runs = controller.runs();
+        for (RunController.Attempt attempt : controller.attempts()) {
+            if (attempt.path == NetworkPath.VPN) {
+                vpnPathState = attempt.label + (attempt.detail.isEmpty() ? "" : " · " + attempt.detail);
+            } else if (attempt.path == NetworkPath.DIRECT) {
+                directPathState = attempt.label + (attempt.detail.isEmpty() ? "" : " · " + attempt.detail);
+            }
+        }
+        ComparisonReport comparison = controller.comparison();
+        String context = summary == null ? "" : summary.pathLabel;
+        networkReport.update(lastFacts, comparison, vpnMtu, directMtu, vpnPathState, directPathState,
+                runs, context);
+    }
+
+    /**
+     * Runs the MTU payload sweep on one path. The binding is real and released afterwards;
+     * a path that cannot be bound produces a documented Unavailable state, not a number.
+     */
+    private void measureMtu(final NetworkPath path) {
+        if (!path.isRoute()) {
+            toast("Choose VPN or DIRECT for an MTU measurement");
+            return;
+        }
+        toast("Measuring " + path.id + " MTU…");
+        final List<TargetService> targets = targetAdapter.selected();
+        final String host = targets.isEmpty() || targets.get(0).hosts.isEmpty()
+                ? "www.cloudflare.com" : targets.get(0).primaryHost();
+        final List<Resolver> selected = resolverAdapter.selected();
+        final Resolver resolver = selected.isEmpty() ? Catalog.resolvers().get(0) : selected.get(0);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                NetworkFacts facts = NetworkScanner.scan(MainActivity.this);
+                final PathRoute route = PathRoute.bind(MainActivity.this, facts, path, host, 443, 1200);
+                final MtuDiagnostics.Result result;
+                if (!route.usable()) {
+                    result = MtuDiagnostics.unknown(route.label, host, route.detail);
+                } else {
+                    DnsProber prober = new DnsProber();
+                    int localMtu = route.info == null ? 0 : route.info.mtu;
+                    String source = route.info == null ? "" : route.info.mtuSource + " via "
+                            + (route.info.iface == null ? "unknown interface" : route.info.iface);
+                    result = MtuDiagnostics.measure(route.label, resolver.address + " · " + host,
+                            MtuDiagnostics.familyOf(resolver.address), localMtu, source,
+                            new MtuDiagnostics.SizeProbe() {
+                                @Override
+                                public DnsProber.SizeProbe probe(int bytes) {
+                                    return prober.probeSize(resolver, host, bytes, 1200);
+                                }
+                            }, DnsProber.MTU_PROBE_SIZES);
+                    prober.closeAll();
+                }
+                route.release();
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (path == NetworkPath.VPN) vpnMtu = result;
+                        else directMtu = result;
+                        LogBus.log("INFO", "MTU " + path.id + " · " + result.describe());
+                        updateNetworkReportData();
+                        toast(path.id + " MTU: " + (result.effectiveMtu() > 0
+                                ? result.effectiveMtu() + " bytes" : "unavailable"));
+                    }
+                });
+            }
+        }, "mtu-probe").start();
     }
 
     private void openModelBrowser() {
         String current = prefs.getString(PREF_AI_MODEL, AiClient.DEFAULT_MODEL);
         String key = prefs.getString(PREF_AI_KEY, "");
-        new ModelBrowserDialog(this, ui, current, key, new ModelBrowserDialog.Listener() {
+        ModelBrowserDialog dialog = new ModelBrowserDialog(this, ui, current, key, new ModelBrowserDialog.Listener() {
             @Override
             public void onSelect(String provider, String id, String name) {
                 prefs.edit().putString(PREF_AI_MODEL, id).apply();
@@ -698,7 +990,9 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 aiStatus.setText(name + " selected · " + provider);
                 LogBus.log("INFO", "AI model selected: " + id);
             }
-        }).show();
+        });
+        dialog.show();
+        ThemeApplier.applyAppearance(dialog.getWindow().getDecorView(), ui);
     }
 
     private void openDnsManager() {
@@ -731,12 +1025,19 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                     }
                 });
         dnsManager.show();
+        ThemeApplier.applyAppearance(dnsManager.getWindow().getDecorView(), ui);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_IMPORT_LIST || resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == REQ_IMPORT_FONT) {
+            Uri fontUri = data.getData();
+            if (fontUri != null) importFont(fontUri);
+            return;
+        }
+        if (requestCode != REQ_IMPORT_LIST) return;
         Uri uri = data.getData();
         if (uri == null || dnsManager == null) return;
         String text = readText(uri);
@@ -878,8 +1179,9 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             }
         }
         CheckBox connect = findViewById(R.id.connect_toggle);
+        String pathId = ui.networkPath();
         BenchmarkConfig config = new BenchmarkConfig(tcp, samples, timeoutMs, workers,
-                connect.isChecked());
+                connect.isChecked(), 0, pathId, null);
 
         activeTargetKey = targets.get(0).key;
         summary = null;
@@ -889,8 +1191,9 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         buildTabs(targets);
         setRunningUi(true);
         LogBus.log("INFO", "UI: starting " + config.transportLabel() + " benchmark · "
-                + resolvers.size() + " resolvers × " + targets.size() + " targets");
-        controller.start(config, resolvers, targets);
+                + resolvers.size() + " resolvers × " + targets.size() + " targets · path " + pathId);
+        refreshNetworkState();
+        controller.start(config, pathId, resolvers, targets);
     }
 
     private void restoreState() {
@@ -915,8 +1218,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             refreshResults();
             updateMetrics();
             targetAdapter.setSummary(summary);
-            statusDot.setBackgroundResource(summary.isEmpty()
-                    ? R.drawable.dot_idle : R.drawable.dot_ok);
+            ThemeApplier.setStatusDot(statusDot, ui, summary.isEmpty() ? "idle" : "ok");
             statusText.setText(summary.cancelled ? "cancelled" : "done");
             aiStatus.setText(summary.isEmpty() ? "No analysis yet."
                     : "Last run ready · " + summary.units.size() + " units");
@@ -932,7 +1234,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         btnRun.setAlpha(value ? 0.45f : 1f);
         btnStop.setVisibility(value ? View.VISIBLE : View.GONE);
         progressBar.setVisibility(value ? View.VISIBLE : View.INVISIBLE);
-        statusDot.setBackgroundResource(value ? R.drawable.dot_run : R.drawable.dot_idle);
+        ThemeApplier.setStatusDot(statusDot, ui, value ? "run" : "idle");
         statusText.setText(value ? "running" : "ready");
         if (value) {
             progressBar.setProgress(0);
@@ -946,6 +1248,35 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         int pct = total <= 0 ? 0 : (int) Math.round(100.0 * completed / total);
         progressBar.setProgress(pct);
         progressText.setText(completed + "/" + total);
+    }
+
+    @Override
+    public void onEta(final long etaMs, final int inFlight) {
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!running) return;
+                int done = controller.completed();
+                int all = controller.total();
+                String eta = etaMs <= 0 ? "" : " · ~" + Math.max(1, etaMs / 1000) + "s left";
+                progressText.setText(done + "/" + all + eta);
+            }
+        });
+    }
+
+    @Override
+    public void onAttempt(RunController.Attempt attempt) {
+        if (attempt.path == NetworkPath.VPN) {
+            vpnPathState = attempt.label + (attempt.detail.isEmpty() ? "" : " · " + attempt.detail);
+        } else if (attempt.path == NetworkPath.DIRECT) {
+            directPathState = attempt.label + (attempt.detail.isEmpty() ? "" : " · " + attempt.detail);
+        }
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                updateNetworkReportData();
+            }
+        });
     }
 
     private void buildTabsFromUnits(List<UnitResult> units, String selectedKey) {
@@ -977,7 +1308,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             params.setMarginEnd(dp(4));
             chip.setLayoutParams(params);
             chip.setBackgroundResource(active ? R.drawable.bg_chip_on : R.drawable.bg_chip_off);
-            chip.setTextColor(ContextCompat.getColor(this, active ? R.color.text : R.color.text_dim));
+            UiSettings.Palette palette = ui.palette();
+            chip.setTextColor(active ? palette.text : palette.textDim);
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1249,8 +1581,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 refreshResults();
                 updateMetrics();
                 targetAdapter.setSummary(result);
-                statusDot.setBackgroundResource(result.isEmpty()
-                        ? R.drawable.dot_idle : R.drawable.dot_ok);
+                ThemeApplier.setStatusDot(statusDot, ui, result.isEmpty() ? "idle" : "ok");
                 statusText.setText(result.cancelled ? "cancelled" : "done");
                 progressText.setText(result.cancelled ? "cancelled" : result.units.size() + " units");
                 aiStatus.setText(result.isEmpty() ? "No measurements returned."
@@ -1259,6 +1590,14 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 for (String note : Diagnostics.analyze(result, activeTargetKey)) {
                     LogBus.log("WARN", note);
                 }
+                for (String note : NetworkAdvisor.warnings(result)) {
+                    LogBus.log("WARN", note);
+                }
+                LogBus.log("INFO", "network path used: " + result.pathLabel
+                        + " · timeouts " + result.timeouts() + " · connection failures "
+                        + result.connectionFailures() + " · invalid " + result.invalidReplies());
+                updateNetworkReportData();
+                refreshNetworkState();
             }
         });
     }

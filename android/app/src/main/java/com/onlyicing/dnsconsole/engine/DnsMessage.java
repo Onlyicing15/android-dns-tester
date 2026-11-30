@@ -46,6 +46,16 @@ public final class DnsMessage {
 
     /** Builds a single-question query with recursion desired. */
     public static byte[] buildQuery(int id, String host, int qType) {
+        return buildQuery(id, host, qType, 0);
+    }
+
+    /**
+     * Builds a query padded to at least {@code padToBytes} total length with the EDNS0
+     * Padding option (RFC 7830). A resolver that does not understand the option still
+     * parses the question; a datagram above the path MTU never arrives, which is what the
+     * MTU diagnostics measure.
+     */
+    public static byte[] buildQuery(int id, String host, int qType, int padToBytes) {
         String ascii;
         try {
             ascii = IDN.toASCII(host);
@@ -63,7 +73,7 @@ public final class DnsMessage {
         out.write(0x00); out.write(0x01); // QDCOUNT
         out.write(0x00); out.write(0x00); // ANCOUNT
         out.write(0x00); out.write(0x00); // NSCOUNT
-        out.write(0x00); out.write(0x00); // ARCOUNT
+        out.write(0x00); out.write(padToBytes > 0 ? 1 : 0); // ARCOUNT (OPT record when padded)
 
         int total = 0;
         for (String label : ascii.split("\\.")) {
@@ -80,7 +90,26 @@ public final class DnsMessage {
         out.write((qType >> 8) & 0xFF);
         out.write(qType & 0xFF);
         out.write(0x00); out.write(CLASS_IN);
+        if (padToBytes > 0) appendPadding(out, padToBytes);
         return out.toByteArray();
+    }
+
+    /** OPT RR: root name, type 41, 1232-byte UDP payload, one padding option of zero bytes. */
+    private static void appendPadding(ByteArrayOutputStream out, int padToBytes) {
+        // OPT RR header (11 bytes) + option header (4 bytes) before the padding itself.
+        int overflow = out.size() + 11 + 4;
+        int padding = Math.max(0, padToBytes - overflow);
+        out.write(0);                       // root name
+        out.write(0x00); out.write(41);     // TYPE OPT
+        out.write(0x04); out.write(0xD0);   // CLASS = advertised UDP payload size (1232)
+        out.write(0x00); out.write(0x00); out.write(0x00); out.write(0x00); // TTL
+        int rdLength = 4 + padding;
+        out.write((rdLength >> 8) & 0xFF);
+        out.write(rdLength & 0xFF);
+        out.write(0x00); out.write(12);     // option code: PADDING
+        out.write(((padding) >> 8) & 0xFF);
+        out.write(padding & 0xFF);
+        for (int i = 0; i < padding; i++) out.write(0);
     }
 
     /** Returns null when the buffer is not a parseable DNS message. */

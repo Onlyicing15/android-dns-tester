@@ -17,6 +17,10 @@ public final class UnitResult {
     public final boolean verified;
     public final String verifiedAddress;
     public final String verifyError;
+    /** Failed attempts split by cause, so timeouts are never shown as "connection refused". */
+    public final int timeouts;
+    public final int connectionFailures;
+    public final int invalidReplies;
 
     public final double median;
     public final double mean;
@@ -31,6 +35,13 @@ public final class UnitResult {
     public UnitResult(Resolver resolver, TargetService target, String host, List<Double> samples,
                       int failures, List<String> errors, boolean verified, String verifiedAddress,
                       String verifyError) {
+        this(resolver, target, host, samples, failures, errors, verified, verifiedAddress,
+                verifyError, 0, 0, 0);
+    }
+
+    public UnitResult(Resolver resolver, TargetService target, String host, List<Double> samples,
+                      int failures, List<String> errors, boolean verified, String verifiedAddress,
+                      String verifyError, int timeouts, int connectionFailures, int invalidReplies) {
         this.resolver = resolver;
         this.target = target;
         this.host = host;
@@ -40,6 +51,9 @@ public final class UnitResult {
         this.verified = verified;
         this.verifiedAddress = verifiedAddress;
         this.verifyError = verifyError;
+        this.timeouts = timeouts;
+        this.connectionFailures = connectionFailures;
+        this.invalidReplies = invalidReplies;
         this.median = Stats.median(this.samples);
         this.mean = Stats.mean(this.samples);
         this.p95 = Stats.p95(this.samples);
@@ -53,5 +67,13 @@ public final class UnitResult {
 
     public int attempts() {
         return samples.size() + failures;
+    }
+
+    /** Dominant failure class for this unit, or null when every attempt succeeded. */
+    public String dominantFailure() {
+        if (failures == 0) return null;
+        if (timeouts >= connectionFailures && timeouts >= invalidReplies) return "timeout";
+        if (connectionFailures >= invalidReplies) return "connection failure";
+        return "invalid response";
     }
 }

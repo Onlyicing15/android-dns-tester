@@ -4,5 +4,14 @@
     <item name="tag_theme_role" type="id" />
     <item name="tag_base_text_size" type="id" />
     <item name="tag_original_mono" type="id" />
+    <item name="tag_text_category" type="id" />
+    <item name="tag_status_state" type="id" />
     <item name="settings_root" type="id" />
+    <item name="path_auto" type="id" />
+    <item name="path_vpn" type="id" />
+    <item name="path_direct" type="id" />
+    <item name="path_compare" type="id" />
+    <item name="path_state" type="id" />
+    <item name="btn_network" type="id" />
+    <item name="panel_topbar_root" type="id" />
 </resources>

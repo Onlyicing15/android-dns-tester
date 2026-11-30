@@ -42,7 +42,8 @@
         <TextView
             android:id="@+id/resolver_all"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
             android:gravity="center"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
@@ -53,7 +54,8 @@
         <TextView
             android:id="@+id/resolver_none"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
             android:gravity="center"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
@@ -73,7 +75,8 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="34dp"
+        android:layout_height="wrap_content"
+        android:minHeight="34dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="4dp"
@@ -82,7 +85,8 @@
         <EditText
             android:id="@+id/resolver_input"
             android:layout_width="0dp"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
             android:layout_weight="1"
             android:background="@drawable/bg_input"
             android:hint="resolver IP or host"
@@ -99,7 +103,8 @@
         <TextView
             android:id="@+id/resolver_add"
             android:layout_width="wrap_content"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
             android:gravity="center"
             android:paddingStart="7dp"
             android:paddingEnd="7dp"
@@ -111,7 +116,8 @@
         <TextView
             android:id="@+id/resolver_manage"
             android:layout_width="28dp"
-            android:layout_height="26dp"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
             android:background="@drawable/bg_button_ghost"
             android:gravity="center"
             android:text="☰"

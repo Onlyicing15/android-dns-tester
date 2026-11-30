@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/panel_topbar_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="38dp"
+        android:layout_height="wrap_content"
+        android:minHeight="38dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -55,9 +57,26 @@
             android:textSize="8.5sp" />
 
         <TextView
+            android:id="@+id/btn_network"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="5dp"
+            android:background="@drawable/bg_button_ghost"
+            android:gravity="center"
+            android:letterSpacing="0.08"
+            android:minHeight="27dp"
+            android:minWidth="36dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="NET"
+            android:textColor="@color/text_dim"
+            android:textSize="9sp" />
+
+        <TextView
             android:id="@+id/btn_customize"
             android:layout_width="wrap_content"
-            android:layout_height="27dp"
+            android:layout_height="wrap_content"
+            android:minHeight="27dp"
             android:layout_marginEnd="5dp"
             android:background="@drawable/bg_button_ghost"
             android:gravity="center"
@@ -71,7 +90,8 @@
         <TextView
             android:id="@+id/btn_stop"
             android:layout_width="wrap_content"
-            android:layout_height="27dp"
+            android:layout_height="wrap_content"
+            android:minHeight="27dp"
             android:layout_marginEnd="5dp"
             android:background="@drawable/bg_button_ghost"
             android:gravity="center"
@@ -87,7 +107,8 @@
         <TextView
             android:id="@+id/btn_run"
             android:layout_width="wrap_content"
-            android:layout_height="27dp"
+            android:layout_height="wrap_content"
+            android:minHeight="27dp"
             android:background="@drawable/bg_button_primary"
             android:gravity="center"
             android:letterSpacing="0.08"
