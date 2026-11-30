@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="rail_width">54dp</dimen>
+    <dimen name="content_pad">5dp</dimen>
+    <dimen name="panel_header_h">26dp</dimen>
+</resources>

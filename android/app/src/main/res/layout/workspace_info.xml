@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/workspace_info"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:fillViewport="true"
+    android:scrollbars="none"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="@dimen/content_pad">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_panel"
+            android:clipToOutline="true"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/panel_header_h"
+                android:background="@drawable/bg_panel_head"
+                android:gravity="center_vertical"
+                android:letterSpacing="0.12"
+                android:paddingStart="9dp"
+                android:text="HOW MEASUREMENTS WORK"
+                android:textColor="@color/text_dim"
+                android:textSize="8.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="4dp"
+                android:padding="9dp"
+                android:text="DNS resolve time\nOne A query per sample, sent straight to the resolver on port 53 (UDP or TCP as selected). Every timed sample prepends a random label, so the resolver cannot answer from cache; the clock covers only the DNS exchange.\n\nVerification\nBefore the timed samples, the real target hostname is looked up once and must return an address. A resolver that cannot resolve the target is never ranked, however fast its replies are.\n\nEndpoint connect\nA TCP connect to the service's real host on port 443, timed after the phone's own resolver returned an address. No DNS time is included. It is measured per target, not per resolver, so it never changes resolver rankings.\n\nMetrics\nJitter: mean absolute difference between consecutive successful samples.\np95: nearest-rank 95th percentile.\nSpikes: samples slower than max(2 × median, median + 25 ms).\nFailure: timeout, refused connection, malformed reply, SERVFAIL or a truncated answer."
+                android:textColor="@color/text_dim"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_panel"
+            android:clipToOutline="true"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/panel_header_h"
+                android:background="@drawable/bg_panel_head"
+                android:gravity="center_vertical"
+                android:letterSpacing="0.12"
+                android:paddingStart="9dp"
+                android:text="RANKING RULE"
+                android:textColor="@color/text_dim"
+                android:textSize="8.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="4dp"
+                android:padding="9dp"
+                android:text="A resolver is eligible for a target when it returned a real address for every hostname of that target, produced at least 3 successful samples, and answered at least 90% of its attempts. Eligible resolvers are ordered by median resolve time, then jitter, then failure rate. There is no composite 0–100 score, because any weighting of unrelated measurements would be arbitrary.\n\nEST. TOTAL in the table is DNS median + endpoint connect median. It is a derived estimate, clearly marked, not an end-to-end measurement."
+                android:textColor="@color/text_dim"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_panel"
+            android:clipToOutline="true"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/panel_header_h"
+                android:background="@drawable/bg_panel_head"
+                android:gravity="center_vertical"
+                android:letterSpacing="0.12"
+                android:paddingStart="9dp"
+                android:text="LIMITS AND PRIVACY"
+                android:textColor="@color/text_dim"
+                android:textSize="8.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="4dp"
+                android:padding="9dp"
+                android:text="TCP timings include the TCP handshake to the resolver. The app resolves a single A record: it does not test DNSSEC validation, CNAME chains or full page load. Endpoint connect times depend on your current route and network, not on the resolver.\n\nAll measurements run on this device. Nothing is uploaded. The optional AI workspace sends the measured numbers to OpenRouter with a key you supply; if you never use it, the app makes no third-party request."
+                android:textColor="@color/text_dim"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical"
+            android:padding="9dp">
+
+            <TextView
+                android:id="@+id/info_version"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="DNS Console"
+                android:textColor="@color/text_faint"
+                android:textSize="8.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

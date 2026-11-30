@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="tag_bg_role" type="id" />
+    <item name="tag_theme_role" type="id" />
+    <item name="tag_base_text_size" type="id" />
+    <item name="tag_original_mono" type="id" />
+    <item name="settings_root" type="id" />
+</resources>

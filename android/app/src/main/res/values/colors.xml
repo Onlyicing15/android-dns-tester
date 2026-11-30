@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0A0E13</color>
+    <color name="chrome">#0D1218</color>
+    <color name="panel">#111821</color>
+    <color name="panel_head">#151E29</color>
+    <color name="border">#222E3D</color>
+    <color name="border_soft">#1A232F</color>
+    <color name="text">#E9F0F8</color>
+    <color name="text_dim">#93A5B8</color>
+    <color name="text_faint">#66788C</color>
+    <color name="accent">#4C8DFF</color>
+    <color name="accent_soft">#1E3355</color>
+    <color name="on_accent">#07121F</color>
+    <color name="ok">#3DDC97</color>
+    <color name="warn">#FFC857</color>
+    <color name="err">#FF6B6B</color>
+    <color name="input">#0B1219</color>
+    <color name="row_alt">#0F151D</color>
+</resources>

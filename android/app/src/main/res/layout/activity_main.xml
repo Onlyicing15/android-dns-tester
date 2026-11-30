@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:fitsSystemWindows="true"
+    android:orientation="horizontal">
+
+    <LinearLayout
+        android:id="@+id/rail"
+        android:layout_width="@dimen/rail_width"
+        android:layout_height="match_parent"
+        android:background="@color/chrome"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:layout_width="36dp"
+            android:layout_height="26dp"
+            android:background="@drawable/bg_button_primary"
+            android:gravity="center"
+            android:letterSpacing="0.02"
+            android:text="DNS"
+            android:textColor="@color/on_accent"
+            android:textSize="9sp"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="26dp"
+            android:layout_height="1dp"
+            android:layout_marginTop="9dp"
+            android:layout_marginBottom="6dp"
+            android:background="@color/border_soft" />
+
+        <TextView
+            android:id="@+id/nav_test"
+            android:layout_width="46dp"
+            android:layout_height="42dp"
+            android:background="@drawable/bg_rail_item_on"
+            android:gravity="center"
+            android:letterSpacing="0.06"
+            android:text="TEST"
+            android:textColor="@color/text"
+            android:textSize="8.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/nav_ai"
+            android:layout_width="46dp"
+            android:layout_height="42dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:letterSpacing="0.06"
+            android:text="AI"
+            android:textColor="@color/text_dim"
+            android:textSize="8.5sp" />
+
+        <TextView
+            android:id="@+id/nav_info"
+            android:layout_width="46dp"
+            android:layout_height="42dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:letterSpacing="0.06"
+            android:text="INFO"
+            android:textColor="@color/text_dim"
+            android:textSize="8.5sp" />
+
+        <Space
+            android:layout_width="1dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/rail_version"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="2.0"
+            android:textColor="@color/text_faint"
+            android:textSize="7sp" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/workspace_container"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1">
+
+        <include
+            layout="@layout/workspace_test"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <include
+            layout="@layout/workspace_ai"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <include
+            layout="@layout/workspace_info"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
+</LinearLayout>
