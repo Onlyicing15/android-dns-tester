@@ -64,7 +64,7 @@ cd android
 ./gradlew :app:assembleRelease      # signed APK, needs JDK 17 + Android SDK 34
 ```
 
-Pushing a tag like `v2.0.0` (or running the **Android Release** workflow by hand)
+Pushing a tag like `v2.1.0` (or running the **Android Release** workflow by hand)
 builds the APK and attaches it to a GitHub Release.
 
 Notes:

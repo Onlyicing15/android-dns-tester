@@ -271,11 +271,13 @@ the TCP endpoint prober end to end (loopback tests alone would not).
 ### Build-verified
 
 - `./gradlew :app:assembleDebug :app:assembleRelease` → `BUILD SUCCESSFUL`.
-- `app-release.apk` 2,753,099 bytes, sha256
-  `52ba5e287257d7849e7e14242b063eda6e9a987bcfa7a24334f35b0c006600ff`.
+- `app-release.apk` 2,753,111 bytes, sha256
+  `d0049fda15e51d92dab118856b4187665b019f6ffe7cf2a9a6382cc5355e6178`
+  (2.1.0 build; the 2.0.0 artifact was 2,753,099 bytes,
+  `52ba5e28…6600ff`).
   (`app-debug.apk` ~3.4 MB.)
-- `aapt2 dump badging`: `com.onlyicing.dnsconsole`, versionName `2.0.0`,
-  versionCode `20`, minSdk 24, targetSdk 34, permissions `INTERNET` and
+- `aapt2 dump badging`: `com.onlyicing.dnsconsole`, versionName `2.1.0`,
+  versionCode `21`, minSdk 24, targetSdk 34, permissions `INTERNET` and
   `ACCESS_NETWORK_STATE` only.
 - `unzip -l`: **no** `libpython*`, no `assets/chaquopy/*`, no `advanced_core.py`,
   no `*WebView*` payload — the old architecture is genuinely gone from the artifact.
