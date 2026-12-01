@@ -323,6 +323,19 @@ public final class RunController {
         if (running) engine.cancel();
     }
 
+    /** Stops new samples at the next sample boundary; the probe in flight finishes. */
+    public void pause() {
+        if (running) engine.pause();
+    }
+
+    public void resume() {
+        if (running) engine.resume();
+    }
+
+    public boolean isPaused() {
+        return engine.isPaused();
+    }
+
     private void log(String level, String message) {
         LogBus.log(level, message);
         Ui currentUi = ui;

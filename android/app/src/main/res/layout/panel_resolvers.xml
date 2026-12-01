@@ -40,6 +40,19 @@
             android:textSize="8sp" />
 
         <TextView
+            android:id="@+id/resolver_discover"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="26dp"
+            android:gravity="center"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="DISCOVER"
+            android:textColor="@color/accent"
+            android:textSize="8sp"
+            android:textStyle="bold" />
+
+        <TextView
             android:id="@+id/resolver_all"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

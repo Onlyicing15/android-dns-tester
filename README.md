@@ -25,7 +25,7 @@ Download the latest signed APK from the
 
 1. Open the Releases page on your phone and download `dns-console-*.apk`.
 2. Tap the file and allow "Install unknown apps" for your browser when prompted.
-3. Open **DNS Console** and pick resolvers and targets, then **RUN TEST**.
+3. Open **Pinglens** and pick resolvers and targets, then **RUN TEST**.
 
 ![DNS Testing workspace](docs/screenshots/workspace-results.png)
 
@@ -42,10 +42,44 @@ device screenshot.)*
   numbers.
 - Per resolver: median, mean, p95, min/max, std dev, consecutive-sample jitter,
   spikes and failure rate.
-- **Best resolver** comes from the measurements only: a resolver is ranked when
-  it returned an address for every target host, produced at least 3 samples and
-  answered at least 90% of probes; eligible resolvers are ordered by median, then
-  jitter, then failure rate. There is no synthetic 0–100 score.
+- **Ranking profiles** — Fastest, Gaming, Most stable, Most reliable, Lowest
+  jitter, Lowest p95, Best TCP, Country ranking, Balanced and Custom (six
+  configurable weights). A resolver is only eligible when it returned an address
+  for every target host, produced enough samples and answered most probes; it is
+  then scored from a weighted sum of **measured** metrics, normalised across the
+  comparable rows. Tapping a row explains each contribution and the tie-break.
+  Missing measurements (for example no TCP handshake) are labelled as missing,
+  never replaced by an estimate.
+
+### DNS discovery and country control
+
+**DISCOVER** builds a candidate pool from the selected resolvers, IPv4/IPv6 CIDR
+ranges, `start-end` ranges, a built-in per-country seed catalogue, random
+addresses and exclusions (`IP`, CIDR, `country:XX`). Modes: country-first,
+selected-countries-only, random, balanced and adaptive; limits, samples and
+IPv6/detection/resume toggles are configurable, profiles can be named and
+saved, and the plan is previewed before anything is sent.
+
+Discovery screens every selected region first, deepens the promising candidates,
+then keeps exploring the rest — cheap screening instead of probing every address
+equally, without dropping a candidate for one unlucky sample.
+
+**DETECT COUNTRIES** geo-locates resolvers without benchmarking them. Each
+lookup is repeated **three times per resolver** across HTTPS sources
+(ipwho.is, ipapi.co, rdap.org). Country, sources, answer count, consistency and
+confidence are recorded; sources that disagree are reported as disagreement and
+unavailable data as unknown. Detection also runs during a benchmark on its own
+thread, so DNS timing is never blocked by it. Detected countries drive the
+country filter, the row subtitle and the Country ranking profile.
+
+### Pause, stop and partial results
+
+**STOP** stops scheduling immediately, aborts in-flight probes, releases their
+sockets and the worker pool, and keeps completed results. **PAUSE / RESUME**
+stops new samples at the next boundary, excludes paused time from the duration
+and continues the same run; discovery scans checkpoint so they can be resumed.
+Ranking, country filtering and AI analysis work on partial results while a run
+continues, and CSV export writes exactly what the table currently shows.
 
 ### Network paths: AUTO / VPN / DIRECT / COMPARE
 

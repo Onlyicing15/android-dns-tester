@@ -25,10 +25,24 @@ public final class ResultRow {
     public final double jitter;
     public final int spikes;
     public final double successRate;
+    /** Coefficient of variation (stddev / mean): relative stability, unit-free. */
+    public final double cv;
 
     /** 1-based rank among eligible resolvers for this target; 0 when not ranked. */
     public int rank;
     public boolean eligible;
+    /** Composite score of the active ranking profile (0 = best observed, 1 = worst). */
+    public double score;
+    /** Rank inside the resolver's country group when the Country profile is active. */
+    public int countryRank;
+    /** Profile label used for {@link #score}. */
+    public String scoringProfile = "";
+    /** Conditions the ranking was computed under (transport, path, target). */
+    public String conditions = "";
+    /** True when a TCP component was requested, TCP data existed, but this row had none. */
+    public boolean tcpFallback;
+    /** Median TCP handshake to the resolver in ms; 0 when it was not measured. */
+    public double tcpMs;
 
     public ResultRow(Resolver resolver, TargetService target, List<Double> samples, int failures,
                      int hostCount, int verifiedHosts, String verifiedAddress, List<String> hosts) {
@@ -49,6 +63,7 @@ public final class ResultRow {
         this.jitter = Stats.jitter(this.samples);
         this.spikes = Stats.spikes(this.samples);
         this.successRate = Stats.successRate(this.samples.size(), this.samples.size() + failures);
+        this.cv = this.mean > 0 ? this.stddev / this.mean : 0;
     }
 
     public int attempts() {

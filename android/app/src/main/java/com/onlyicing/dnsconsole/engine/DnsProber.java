@@ -13,8 +13,11 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -30,27 +33,39 @@ import java.util.concurrent.ThreadLocalRandom;
  * large runs; a reused socket is re-pointed at the resolver with {@code connect} and every
  * reply is still matched by transaction id and question before it is counted.</p>
  */
-public final class DnsProber implements BenchmarkEngine.Prober {
+public final class DnsProber implements BenchmarkEngine.Prober, Abortable {
 
     public static final int DNS_PORT = 53;
     /** Upper bound of idle sockets cached per worker thread. */
     private static final int MAX_CACHED_PER_THREAD = 12;
 
     private final int port;
+    /** Every socket this prober ever created, on any thread, so a stop can close them all. */
+    private final Set<DatagramSocket> openSockets =
+            Collections.synchronizedSet(new LinkedHashSet<DatagramSocket>());
+    private final Set<Socket> openTcp =
+            Collections.synchronizedSet(new LinkedHashSet<Socket>());
+    private final Set<Map<String, DatagramSocket>> caches =
+            Collections.synchronizedSet(new LinkedHashSet<Map<String, DatagramSocket>>());
+    private volatile boolean aborted;
     private final ThreadLocal<LinkedHashMap<String, DatagramSocket>> cache =
             new ThreadLocal<LinkedHashMap<String, DatagramSocket>>() {
                 @Override
                 protected LinkedHashMap<String, DatagramSocket> initialValue() {
-                    return new LinkedHashMap<String, DatagramSocket>(8, 0.75f, true) {
-                        @Override
-                        protected boolean removeEldestEntry(Map.Entry<String, DatagramSocket> eldest) {
-                            if (size() > MAX_CACHED_PER_THREAD) {
-                                closeQuietly(eldest.getValue());
-                                return true;
-                            }
-                            return false;
-                        }
-                    };
+                    LinkedHashMap<String, DatagramSocket> map =
+                            new LinkedHashMap<String, DatagramSocket>(8, 0.75f, true) {
+                                @Override
+                                protected boolean removeEldestEntry(Map.Entry<String, DatagramSocket> eldest) {
+                                    if (size() > MAX_CACHED_PER_THREAD) {
+                                        closeQuietly(eldest.getValue());
+                                        openSockets.remove(eldest.getValue());
+                                        return true;
+                                    }
+                                    return false;
+                                }
+                            };
+                    caches.add(map);
+                    return map;
                 }
             };
 
@@ -63,11 +78,37 @@ public final class DnsProber implements BenchmarkEngine.Prober {
         this.port = port;
     }
 
-    /** Closes every cached socket; call between runs and after changing the network path. */
+    /**
+     * Closes every cached socket on every worker thread. The previous implementation only
+     * closed the calling thread's cache, which left worker sockets open after a stop.
+     */
     public void closeAll() {
-        LinkedHashMap<String, DatagramSocket> map = cache.get();
-        for (DatagramSocket socket : new ArrayList<>(map.values())) closeQuietly(socket);
-        map.clear();
+        synchronized (caches) {
+            for (Map<String, DatagramSocket> map : new ArrayList<>(caches)) {
+                for (DatagramSocket socket : new ArrayList<>(map.values())) closeQuietly(socket);
+                map.clear();
+            }
+        }
+        synchronized (openSockets) {
+            for (DatagramSocket socket : new ArrayList<>(openSockets)) closeQuietly(socket);
+            openSockets.clear();
+        }
+        synchronized (openTcp) {
+            for (Socket socket : new ArrayList<>(openTcp)) closeQuietly(socket);
+            openTcp.clear();
+        }
+    }
+
+    @Override
+    public void abort() {
+        aborted = true;
+        closeAll();
+    }
+
+    @Override
+    public void reset() {
+        aborted = false;
+        closeAll();
     }
 
     @Override
@@ -82,6 +123,7 @@ public final class DnsProber implements BenchmarkEngine.Prober {
      */
     public ProbeOutcome probePadded(Resolver resolver, String host, boolean cacheBust,
                                     BenchmarkConfig config, int padToBytes) {
+        if (aborted) return ProbeOutcome.connection("stopped by user");
         String name = cacheBust ? cacheBusted(host) : host;
         int timeout = config.timeoutMs;
         InetAddress server;
@@ -117,11 +159,13 @@ public final class DnsProber implements BenchmarkEngine.Prober {
         String key = server.getHostAddress() + "|" + port + "|"
                 + (provider == null ? "default" : provider.label());
         LinkedHashMap<String, DatagramSocket> map = cache.get();
+        if (aborted) throw new IOException("stopped by user");
         DatagramSocket existing = map.get(key);
         if (existing != null && !existing.isClosed() && existing.isConnected()) return existing;
         DatagramSocket socket = provider == null ? new DatagramSocket() : provider.newUdpSocket();
         socket.connect(server, port);
         map.put(key, socket);
+        openSockets.add(socket);
         return socket;
     }
 
@@ -169,7 +213,9 @@ public final class DnsProber implements BenchmarkEngine.Prober {
         byte[] query = DnsMessage.buildQuery(id, name, DnsMessage.TYPE_A);
         Socket socket = null;
         try {
+            if (aborted) return ProbeOutcome.connection("stopped by user");
             socket = config.sockets == null ? new Socket() : config.sockets.newTcpSocket();
+            openTcp.add(socket);
             socket.setTcpNoDelay(true);
             long start = System.nanoTime();
             socket.connect(new InetSocketAddress(server, port), timeoutMs);
@@ -195,7 +241,10 @@ public final class DnsProber implements BenchmarkEngine.Prober {
         } catch (Exception e) {
             return ProbeOutcome.fail(shortMessage(e));
         } finally {
-            if (socket != null) closeQuietly(socket);
+            if (socket != null) {
+                closeQuietly(socket);
+                openTcp.remove(socket);
+            }
         }
     }
 

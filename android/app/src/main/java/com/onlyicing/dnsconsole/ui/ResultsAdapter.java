@@ -67,6 +67,12 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
         holder.rank.setText(data.rank > 0 ? "#" + data.rank : "—");
         holder.name.setText(data.resolver.name);
         String sub = data.resolver.address;
+        if (data.resolver.hasCountry()) {
+            sub = sub + "  ·  " + data.resolver.countryCode
+                    + (data.resolver.countryConfidence == null
+                    || data.resolver.countryConfidence.isEmpty() ? ""
+                    : " " + data.resolver.countryConfidence);
+        }
         if (data.verifiedHosts < data.hostCount) {
             sub = sub + "  · no answer";
             holder.name.setPaintFlags(holder.name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);

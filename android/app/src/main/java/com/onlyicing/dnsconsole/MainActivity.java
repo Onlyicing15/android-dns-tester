@@ -31,6 +31,7 @@ import com.onlyicing.dnsconsole.engine.AiClient;
 import com.onlyicing.dnsconsole.engine.BenchmarkConfig;
 import com.onlyicing.dnsconsole.engine.Catalog;
 import com.onlyicing.dnsconsole.engine.ComparisonReport;
+import com.onlyicing.dnsconsole.engine.CountryDirectory;
 import com.onlyicing.dnsconsole.engine.Diagnostics;
 import com.onlyicing.dnsconsole.engine.DnsProber;
 import com.onlyicing.dnsconsole.engine.MtuDiagnostics;
@@ -39,6 +40,8 @@ import com.onlyicing.dnsconsole.engine.NetworkFacts;
 import com.onlyicing.dnsconsole.engine.NetworkPath;
 import com.onlyicing.dnsconsole.engine.NetworkScanner;
 import com.onlyicing.dnsconsole.engine.PathRoute;
+import com.onlyicing.dnsconsole.engine.RankProfile;
+import com.onlyicing.dnsconsole.engine.RankWeights;
 import com.onlyicing.dnsconsole.engine.EdgeResult;
 import com.onlyicing.dnsconsole.engine.LogBus;
 import com.onlyicing.dnsconsole.engine.Ranking;
@@ -51,6 +54,8 @@ import com.onlyicing.dnsconsole.engine.BufferbloatAnalyzer;
 import com.onlyicing.dnsconsole.engine.BufferbloatConfig;
 import com.onlyicing.dnsconsole.ui.Anim;
 import com.onlyicing.dnsconsole.ui.BufferbloatDialog;
+import com.onlyicing.dnsconsole.ui.DiscoveryDialog;
+import com.onlyicing.dnsconsole.ui.DiscoveryStore;
 import com.onlyicing.dnsconsole.ui.DnsManagerDialog;
 import com.onlyicing.dnsconsole.ui.HistoryStore;
 import com.onlyicing.dnsconsole.ui.ModelBrowserDialog;
@@ -73,6 +78,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -97,6 +103,13 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private UiSettings ui;
     private ResolverStore resolverStore;
     private HistoryStore history;
+    private DiscoveryStore discoveryStore;
+    private DiscoveryDialog discoveryDialog;
+    private RankProfile rankProfile = RankProfile.FASTEST;
+    private RankWeights customWeights = RankProfile.defaultWeights(RankProfile.BALANCED);
+    private final Set<String> countryFilter = new LinkedHashSet<>();
+    private List<ResultsAdapter.Row> displayedRows = new ArrayList<>();
+    private boolean paused;
     private BufferbloatDialog bloatDialog;
     private PathRoute bloatRoute;
     private BufferbloatAnalyzer.Result lastBufferbloat;
@@ -117,6 +130,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private TextView progressText;
     private TextView btnRun;
     private TextView btnStop;
+    private TextView btnPause;
     private ProgressBar progressBar;
 
     private TextView metricBestValue;
@@ -136,6 +150,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private TextView resultCount;
     private TextView resultSort;
     private TextView resultEmpty;
+    private TextView resultCountry;
+    private TextView resultAi;
     private RecyclerView resultList;
 
     private TextView logMeta;
@@ -197,6 +213,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         ui = new UiSettings(this);
         resolverStore = new ResolverStore(this);
         history = new HistoryStore(this);
+        discoveryStore = new DiscoveryStore(this);
         ThemeApplier.applyFull(this, ui);
 
         Object retained = getLastCustomNonConfigurationInstance();
@@ -239,6 +256,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         progressText = findViewById(R.id.progress_text);
         btnRun = findViewById(R.id.btn_run);
         btnStop = findViewById(R.id.btn_stop);
+        btnPause = findViewById(R.id.btn_pause);
         progressBar = findViewById(R.id.run_progress);
 
         metricBestValue = findViewById(R.id.metric_best_value);
@@ -257,6 +275,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         resultTabs = findViewById(R.id.result_tabs);
         resultCount = findViewById(R.id.result_count);
         resultSort = findViewById(R.id.result_sort);
+        resultCountry = findViewById(R.id.result_country);
+        resultAi = findViewById(R.id.result_ai);
         resultEmpty = findViewById(R.id.result_empty);
         resultList = findViewById(R.id.result_list);
 
@@ -348,6 +368,15 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 return false;
             }
         });
+        View discover = findViewById(R.id.resolver_discover);
+        if (discover != null) {
+            discover.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openDiscovery();
+                }
+            });
+        }
         findViewById(R.id.resolver_all).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -384,12 +413,12 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             boolean selected = useStored
                     ? stored.contains(ResolverStore.normalize(resolver.address))
                     : (index == 0 || index == 2 || index == 4);
-            items.add(new ResolverAdapter.Item(resolver, selected));
+            items.add(new ResolverAdapter.Item(discoveryStore.countries().apply(resolver), selected));
             index++;
         }
         for (Resolver resolver : resolverStore.custom()) {
             if (hidden.contains(ResolverStore.normalize(resolver.address))) continue;
-            items.add(new ResolverAdapter.Item(resolver,
+            items.add(new ResolverAdapter.Item(discoveryStore.countries().apply(resolver),
                     stored.contains(ResolverStore.normalize(resolver.address))));
         }
         List<String> system = SystemDns.servers(this);
@@ -398,7 +427,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             if (hidden.contains(ResolverStore.normalize(address))) continue;
             Resolver resolver = new Resolver(i == 0 ? "System DNS" : "System DNS " + (i + 1),
                     address, "device", true);
-            items.add(new ResolverAdapter.Item(resolver,
+            items.add(new ResolverAdapter.Item(discoveryStore.countries().apply(resolver),
                     stored.contains(ResolverStore.normalize(address))));
         }
         resolverAdapter.setItems(items);
@@ -573,14 +602,47 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         resultSort.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if ("dns".equals(sortMode)) sortMode = "jitter";
-                else if ("jitter".equals(sortMode)) sortMode = "fail";
-                else if ("fail".equals(sortMode)) sortMode = "name";
-                else sortMode = "dns";
-                resultSort.setText("SORT: " + sortMode.toUpperCase(Locale.US));
-                refreshResults();
+                openSortDialog();
             }
         });
+        resultSort.setText("SORT: " + rankProfile.label.toUpperCase(Locale.US));
+        if (resultCountry != null) {
+            resultCountry.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openCountryFilter();
+                }
+            });
+        }
+        if (resultAi != null) {
+            resultAi.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openAiScope();
+                }
+            });
+        }
+        if (btnPause != null) {
+            btnPause.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (!controller.isRunning()) return;
+                    if (controller.isPaused()) {
+                        controller.resume();
+                        paused = false;
+                        btnPause.setText("PAUSE");
+                        statusText.setText("running");
+                        LogBus.log("INFO", "benchmark resumed");
+                    } else {
+                        controller.pause();
+                        paused = true;
+                        btnPause.setText("RESUME");
+                        statusText.setText("paused");
+                        LogBus.log("INFO", "benchmark paused · no new samples are scheduled");
+                    }
+                }
+            });
+        }
         btnRun.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -591,6 +653,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             @Override
             public void onClick(View v) {
                 controller.cancel();
+                paused = false;
+                if (btnPause != null) btnPause.setText("PAUSE");
                 statusText.setText("stopping…");
                 LogBus.log("WARN", "stop requested by user");
             }
@@ -627,7 +691,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         aiRun.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                runAi();
+                runAi("all");
             }
         });
         findViewById(R.id.ai_copy).setOnClickListener(new View.OnClickListener() {
@@ -649,11 +713,39 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     }
 
     private void runAi() {
-        if (summary == null || summary.isEmpty()) {
+        runAi("all");
+    }
+
+    /**
+     * Analyses the current rows, which may be partial: a running benchmark streams units
+     * into the table and this prompt is built from whatever has been measured so far.
+     */
+    private void runAi(final String scope) {
+        List<ResultRow> rows = visibleRows();
+        if (rows.isEmpty()) {
             aiStatus.setText("Run a DNS test first.");
             return;
         }
-        String key = aiKey.getText().toString().trim();
+        List<ResultRow> chosen = rows;
+        String label = "all rows in this target (" + rows.size() + ")";
+        if ("top".equals(scope)) {
+            chosen = new ArrayList<>(rows.subList(0, Math.min(10, rows.size())));
+            label = "top " + chosen.size() + " by " + rankProfile.label;
+        } else if ("selected".equals(scope)) {
+            Set<String> keys = new HashSet<>();
+            for (Resolver resolver : resolverAdapter.selected()) keys.add(resolver.key());
+            List<ResultRow> picked = new ArrayList<>();
+            for (ResultRow row : rows) {
+                if (keys.contains(row.resolver.key())) picked.add(row);
+            }
+            if (picked.isEmpty()) {
+                aiStatus.setText("None of the selected resolvers has measurements yet.");
+                return;
+            }
+            chosen = picked;
+            label = "selected resolvers (" + picked.size() + ")";
+        }
+        final String key = aiKey.getText().toString().trim();
         if (key.isEmpty()) {
             aiStatus.setText("Add an OpenRouter key first.");
             return;
@@ -661,12 +753,16 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         String model = aiModel.getText().toString().trim();
         if (model.isEmpty()) model = AiClient.DEFAULT_MODEL;
         aiRun.setEnabled(false);
-        aiStatus.setText("Requesting analysis…");
+        aiStatus.setText(running ? "Requesting analysis of partial results…"
+                : "Requesting analysis…");
         aiEmpty.setVisibility(View.GONE);
         aiOutput.setText("");
         final String usedModel = model;
-        LogBus.log("INFO", "AI analysis requested · " + model);
-        AiClient.analyze(key, model, AiClient.buildPrompt(summary, activeTargetKey),
+        final String prompt = AiClient.buildPrompt(chosen, currentConditions(),
+                (running ? "partial · " : "") + label, rows.size(),
+                summary == null ? ui.networkPath() : summary.pathLabel);
+        LogBus.log("INFO", "AI analysis requested · " + model + " · " + label);
+        AiClient.analyze(key, model, prompt,
                 new AiClient.Callback() {
                     @Override
                     public void onResult(final String text, final String error) {
@@ -725,6 +821,227 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 }
             });
         }
+    }
+
+    // ------------------------------------------------------- ranking and discovery
+
+    private void openSortDialog() {
+        final RankProfile[] values = RankProfile.values();
+        CharSequence[] labels = new CharSequence[values.length];
+        int checked = 0;
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = values[i].label + " — " + values[i].description;
+            if (values[i] == rankProfile) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Ranking profile")
+                .setSingleChoiceItems(labels, checked, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        rankProfile = values[which];
+                        dialog.dismiss();
+                        if (rankProfile == RankProfile.CUSTOM) {
+                            openCustomWeights();
+                        } else {
+                            refreshAfterRanking();
+                            LogBus.log("INFO", "ranking profile: " + rankProfile.label);
+                        }
+                    }
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
+    }
+
+    private void openCustomWeights() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(12);
+        column.setPadding(pad, dp(4), pad, 0);
+        final EditText median = weightField(column, "median weight", customWeights.median);
+        final EditText p95 = weightField(column, "p95 weight", customWeights.p95);
+        final EditText jitter = weightField(column, "jitter weight", customWeights.jitter);
+        final EditText failure = weightField(column, "failure-rate weight", customWeights.failure);
+        final EditText tcpWeight = weightField(column, "TCP weight", customWeights.tcp);
+        final EditText confidence = weightField(column, "confidence weight", customWeights.confidence);
+        new AlertDialog.Builder(this)
+                .setTitle("Custom weights (0–1, higher matters more)")
+                .setView(column)
+                .setNegativeButton("CANCEL", null)
+                .setPositiveButton("APPLY", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        customWeights = RankWeights.of(parseWeight(median), 0, parseWeight(p95),
+                                parseWeight(jitter), 0, parseWeight(failure),
+                                parseWeight(tcpWeight), parseWeight(confidence));
+                        rankProfile = RankProfile.CUSTOM;
+                        refreshAfterRanking();
+                        LogBus.log("INFO", "custom ranking weights: " + customWeights.describe());
+                    }
+                })
+                .show();
+    }
+
+    private EditText weightField(LinearLayout parent, String hint, double value) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        field.setText(String.format(Locale.US, "%.2f", value));
+        field.setTextSize(12f);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(4);
+        parent.addView(field, params);
+        return field;
+    }
+
+    private double parseWeight(EditText field) {
+        try {
+            return Math.max(0, Math.min(10, Double.parseDouble(field.getText().toString().trim())));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void openCountryFilter() {
+        List<ResultRow> rows = visibleRows();
+        final List<String> groups = new ArrayList<>();
+        for (String group : CountryDirectory.groupsIn(resolversOf(rows))) {
+            groups.add(group);
+        }
+        if (groups.isEmpty()) {
+            toast("No countries yet: run a discovery scan or detect countries");
+            return;
+        }
+        final boolean[] checked = new boolean[groups.size()];
+        for (int i = 0; i < groups.size(); i++) checked[i] = countryFilter.contains(groups.get(i));
+        new AlertDialog.Builder(this)
+                .setTitle("Filter by country")
+                .setMultiChoiceItems(groups.toArray(new CharSequence[0]), checked,
+                        new android.content.DialogInterface.OnMultiChoiceClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface dialog, int which,
+                                                boolean isChecked) {
+                                checked[which] = isChecked;
+                            }
+                        })
+                .setNeutralButton("ALL", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        countryFilter.clear();
+                        updateCountryChip();
+                        refreshAfterRanking();
+                    }
+                })
+                .setPositiveButton("APPLY", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        countryFilter.clear();
+                        for (int i = 0; i < groups.size(); i++) {
+                            if (checked[i]) countryFilter.add(groups.get(i));
+                        }
+                        updateCountryChip();
+                        refreshAfterRanking();
+                    }
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
+    }
+
+    private void updateCountryChip() {
+        if (resultCountry == null) return;
+        resultCountry.setText(countryFilter.isEmpty() ? "COUNTRY: ALL"
+                : "COUNTRY: " + countryFilter.size());
+        resultCountry.setTextColor(countryFilter.isEmpty()
+                ? ContextCompat.getColor(this, R.color.text_faint)
+                : ContextCompat.getColor(this, R.color.accent));
+    }
+
+    private List<Resolver> resolversOf(List<ResultRow> rows) {
+        List<Resolver> out = new ArrayList<>();
+        for (ResultRow row : rows) out.add(row.resolver);
+        return out;
+    }
+
+    /** Rows currently in the table, in the active ranking order. */
+    private List<ResultRow> visibleRows() {
+        List<ResultRow> out = new ArrayList<>();
+        for (ResultsAdapter.Row row : displayedRows) out.add(row.data);
+        return out;
+    }
+
+    private void openAiScope() {
+        CharSequence[] options = {"All rows in this target",
+                "Top 10 by " + rankProfile.label, "Only the resolvers I selected"};
+        new AlertDialog.Builder(this)
+                .setTitle("Analyse with AI")
+                .setItems(options, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        runAi(which == 1 ? "top" : which == 2 ? "selected" : "all");
+                    }
+                })
+                .setNegativeButton("CANCEL", null)
+                .show();
+    }
+
+    private void openDiscovery() {
+        if (running) {
+            toast("Stop the running test first");
+            return;
+        }
+        List<TargetService> targets = targetAdapter.selected();
+        final TargetService target = targets.isEmpty() ? Catalog.targets().get(0) : targets.get(0);
+        BenchmarkConfig probeConfig = new BenchmarkConfig(tcp, samples, timeoutMs, workers,
+                false, true, 0, "AUTO", null);
+        discoveryDialog = new DiscoveryDialog(this, ui, discoveryStore,
+                resolverAdapter.selected(), target, probeConfig,
+                new DiscoveryDialog.Listener() {
+                    @Override
+                    public void onAddResolvers(List<Resolver> resolvers) {
+                        addDiscovered(resolvers);
+                    }
+
+                    @Override
+                    public void onCopy(String label, String text) {
+                        copy(label, text);
+                    }
+
+                    @Override
+                    public void onOutcome(com.onlyicing.dnsconsole.engine.ScanSession.Outcome outcome) {
+                        LogBus.log("INFO", "discovery: " + outcome.summary());
+                        refreshNetworkState();
+                    }
+                });
+        discoveryDialog.show();
+        ThemeApplier.applyAppearance(discoveryDialog.getWindow().getDecorView(), ui);
+    }
+
+    private void addDiscovered(List<Resolver> resolvers) {
+        if (resolvers.isEmpty()) return;
+        List<Resolver> custom = new ArrayList<>(resolverStore.custom());
+        Set<String> known = new HashSet<>();
+        for (Resolver resolver : custom) known.add(ResolverStore.normalize(resolver.address));
+        Set<String> selection = new HashSet<>();
+        Set<String> stored = resolverStore.selection();
+        if (stored != null) selection.addAll(stored);
+        for (Resolver resolver : resolverAdapter.selected()) {
+            selection.add(ResolverStore.normalize(resolver.address));
+        }
+        int added = 0;
+        for (Resolver resolver : resolvers) {
+            String key = ResolverStore.normalize(resolver.address);
+            selection.add(key);
+            if (!known.add(key)) continue;
+            custom.add(resolver);
+            added++;
+        }
+        resolverStore.setCustom(custom);
+        resolverStore.setSelection(selection);
+        rebuildResolverItems();
+        updateResolverCount();
+        LogBus.log("INFO", "discovery added " + added + " resolvers to the app list");
+        toast(added + " resolvers added");
     }
 
     private void openSettings() {
@@ -1149,33 +1466,44 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         }
     }
 
+    /**
+     * Exports exactly what the table shows, including a partial run and the active country
+     * filter, with the ranking profile and its score.
+     */
     private void exportCsv() {
-        if (summary == null || summary.isEmpty()) {
+        if (displayedRows.isEmpty() && (summary == null || summary.isEmpty())) {
             toast("Run a test first");
             return;
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("target,hosts,resolver,address,provider,median_ms,mean_ms,p95_ms,min_ms,max_ms,")
-                .append("stddev_ms,jitter_ms,samples,failures,success_pct,rank\n");
-        for (TargetService target : summary.targets) {
-            for (ResultRow row : summary.rowsFor(target.key)) {
-                sb.append(csv(target.key)).append(',')
-                        .append(csv(join(row.hosts))).append(',')
-                        .append(csv(row.resolver.name)).append(',')
-                        .append(csv(row.resolver.address)).append(',')
-                        .append(csv(row.resolver.provider)).append(',')
-                        .append(num(row.median)).append(',')
-                        .append(num(row.mean)).append(',')
-                        .append(num(row.p95)).append(',')
-                        .append(num(row.min)).append(',')
-                        .append(num(row.max)).append(',')
-                        .append(num(row.stddev)).append(',')
-                        .append(num(row.jitter)).append(',')
-                        .append(row.samples.size()).append(',')
-                        .append(row.failures).append(',')
-                        .append(num(row.successRate * 100)).append(',')
-                        .append(row.rank).append('\n');
-            }
+        sb.append("profile,target,hosts,resolver,address,country,median_ms,mean_ms,p95_ms,min_ms,")
+                .append("max_ms,stddev_ms,jitter_ms,cv,samples,failures,success_pct,")
+                .append("tcp_ms,confidence_pct,score,rank,country_rank,eligible\n");
+        for (ResultsAdapter.Row shown : displayedRows) {
+            ResultRow row = shown.data;
+            sb.append(csv(rankProfile.label)).append(',')
+                    .append(csv(row.target.key)).append(',')
+                    .append(csv(join(row.hosts))).append(',')
+                    .append(csv(row.resolver.name)).append(',')
+                    .append(csv(row.resolver.address)).append(',')
+                    .append(csv(row.resolver.hasCountry() ? row.resolver.countryCode : "")).append(',')
+                    .append(num(row.median)).append(',')
+                    .append(num(row.mean)).append(',')
+                    .append(num(row.p95)).append(',')
+                    .append(num(row.min)).append(',')
+                    .append(num(row.max)).append(',')
+                    .append(num(row.stddev)).append(',')
+                    .append(num(row.jitter)).append(',')
+                    .append(String.format(Locale.US, "%.2f", row.cv)).append(',')
+                    .append(row.samples.size()).append(',')
+                    .append(row.failures).append(',')
+                    .append(num(row.successRate * 100)).append(',')
+                    .append(row.tcpMs > 0 ? num(row.tcpMs) : "").append(',')
+                    .append(Ranking.confidencePercent(row)).append(',')
+                    .append(String.format(Locale.US, "%.3f", row.score)).append(',')
+                    .append(row.rank).append(',')
+                    .append(row.countryRank).append(',')
+                    .append(row.eligible ? "yes" : "no").append('\n');
         }
         copy(getString(R.string.app_name) + " results CSV", sb.toString());
     }
@@ -1212,11 +1540,46 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 .setItems(labels, new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface dialog, int which) {
-                        copy(getString(R.string.app_name) + " run", describeRun(entries.get(which)));
+                        openHistoryEntry(entries, which);
                     }
                 })
                 .setNegativeButton("Close", null)
                 .show();
+    }
+
+    /** One recorded run: copy it, or compare it against the run recorded before it. */
+    private void openHistoryEntry(final List<HistoryStore.Entry> entries, final int index) {
+        final HistoryStore.Entry entry = entries.get(index);
+        final boolean hasPrevious = index + 1 < entries.size();
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(entry.when() + " · " + entry.transport)
+                .setMessage(describeRun(entry))
+                .setPositiveButton("COPY", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        copy(getString(R.string.app_name) + " run", describeRun(entry));
+                    }
+                });
+        if (hasPrevious) {
+            builder.setNeutralButton("COMPARE", new android.content.DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(android.content.DialogInterface dialog, int which) {
+                    String report = HistoryStore.compare(entry, entries.get(index + 1));
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Run comparison")
+                            .setMessage(report)
+                            .setPositiveButton("COPY", new android.content.DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(android.content.DialogInterface d, int w) {
+                                    copy("Run comparison", report);
+                                }
+                            })
+                            .setNegativeButton("CLOSE", null)
+                            .show();
+                }
+            });
+        }
+        builder.setNegativeButton("CLOSE", null).show();
     }
 
     private String describeRun(HistoryStore.Entry entry) {
@@ -1309,6 +1672,13 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         btnRun.setEnabled(!value);
         btnRun.setAlpha(value ? 0.45f : 1f);
         btnStop.setVisibility(value ? View.VISIBLE : View.GONE);
+        if (btnPause != null) {
+            btnPause.setVisibility(value ? View.VISIBLE : View.GONE);
+            if (!value) {
+                btnPause.setText("PAUSE");
+                paused = false;
+            }
+        }
         progressBar.setVisibility(value ? View.VISIBLE : View.INVISIBLE);
         ThemeApplier.setStatusDot(statusDot, ui, value ? "run" : "idle");
         statusText.setText(value ? "running" : "ready");
@@ -1416,13 +1786,21 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private void refreshRows(List<UnitResult> units, String targetKey) {
         if (targetKey == null) return;
         List<ResultRow> rows = RunSummary.rowsFor(units, targetKey);
-        rows = sortRows(rows);
+        if (!countryFilter.isEmpty()) {
+            List<ResultRow> filtered = new ArrayList<>();
+            for (ResultRow row : rows) {
+                if (countryFilter.contains(Ranking.groupOf(row))) filtered.add(row);
+            }
+            rows = filtered;
+        }
+        rows = Ranking.rank(rows, rankProfile, weightsForProfile(), currentConditions());
         List<ResultsAdapter.Row> out = new ArrayList<>();
         for (ResultRow row : rows) {
             EdgeResult edge = summary == null ? null : summary.edgeFor(row.target.key);
             out.add(new ResultsAdapter.Row(row,
                     edge != null && edge.hasMeasurement() ? edge.median : 0));
         }
+        displayedRows = out;
         resultsAdapter.setRows(out);
         resultEmpty.setVisibility(out.isEmpty() ? View.VISIBLE : View.GONE);
         if (out.isEmpty()) resultEmpty.setText(running
@@ -1435,48 +1813,28 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         }
     }
 
-    private List<ResultRow> sortRows(List<ResultRow> rows) {
-        List<ResultRow> sorted = new ArrayList<>(rows);
-        if ("name".equals(sortMode)) {
-            Collections.sort(sorted, new Comparator<ResultRow>() {
-                @Override
-                public int compare(ResultRow a, ResultRow b) {
-                    return a.resolver.name.compareToIgnoreCase(b.resolver.name);
-                }
-            });
-        } else if ("dns".equals(sortMode)) {
-            // Eligible rows first, then by median, so the column header means what it says
-            // even for resolvers that could not be ranked.
-            Collections.sort(sorted, new Comparator<ResultRow>() {
-                @Override
-                public int compare(ResultRow a, ResultRow b) {
-                    if (a.eligible != b.eligible) return a.eligible ? -1 : 1;
-                    int c = Double.compare(a.median, b.median);
-                    if (c != 0) return c;
-                    c = Double.compare(a.jitter, b.jitter);
-                    return c != 0 ? c : a.resolver.name.compareToIgnoreCase(b.resolver.name);
-                }
-            });
-        } else if ("jitter".equals(sortMode)) {
-            Collections.sort(sorted, new Comparator<ResultRow>() {
-                @Override
-                public int compare(ResultRow a, ResultRow b) {
-                    if (a.eligible != b.eligible) return a.eligible ? -1 : 1;
-                    int c = Double.compare(a.jitter, b.jitter);
-                    return c != 0 ? c : Double.compare(a.median, b.median);
-                }
-            });
-        } else if ("fail".equals(sortMode)) {
-            Collections.sort(sorted, new Comparator<ResultRow>() {
-                @Override
-                public int compare(ResultRow a, ResultRow b) {
-                    if (a.eligible != b.eligible) return a.eligible ? -1 : 1;
-                    int c = Double.compare(b.successRate, a.successRate);
-                    return c != 0 ? c : Double.compare(a.median, b.median);
-                }
-            });
+    /** Weights for the active profile; the custom profile uses the user's sliders. */
+    private RankWeights weightsForProfile() {
+        return rankProfile == RankProfile.CUSTOM ? customWeights
+                : RankProfile.defaultWeights(rankProfile);
+    }
+
+    private String currentConditions() {
+        if (summary != null) return summary.conditions();
+        return (tcp ? "TCP" : "UDP") + " · " + ui.networkPath() + " · "
+                + timeoutMs + " ms timeout";
+    }
+
+    private void refreshAfterRanking() {
+        resultSort.setText("SORT: " + rankProfile.label.toUpperCase(Locale.US));
+        if (summary != null && !running) {
+            refreshResults();
+        } else if (activeTargetKey != null) {
+            refreshRows(controller.units(), activeTargetKey);
+        } else {
+            refreshResults();
         }
-        return sorted;
+        updateMetrics();
     }
 
     private void updateMetrics() {
@@ -1567,6 +1925,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 sb.append("failure rate above 10%.");
             }
         }
+        sb.append('\n').append(Ranking.explain(data, rankProfile, weightsForProfile()));
         new AlertDialog.Builder(this)
                 .setTitle("Resolver detail")
                 .setMessage(sb.toString())
@@ -1649,6 +2008,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             @Override
             public void run() {
                 summary = result;
+                paused = false;
                 setRunningUi(false);
                 if (activeTargetKey == null || result.target(activeTargetKey) == null) {
                     activeTargetKey = result.targets.isEmpty() ? null : result.targets.get(0).key;
@@ -1691,6 +2051,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     @Override
     protected void onDestroy() {
         LogBus.removeSink(logSink);
+        if (discoveryDialog != null && discoveryDialog.isShowing()) discoveryDialog.dismiss();
         controller.detach(this);
         if (isFinishing()) controller.cancel();
         super.onDestroy();

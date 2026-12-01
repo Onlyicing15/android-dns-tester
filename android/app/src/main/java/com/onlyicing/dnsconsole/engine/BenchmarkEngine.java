@@ -2,6 +2,7 @@ package com.onlyicing.dnsconsole.engine;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -21,9 +22,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>Scheduling: units run in parallel up to {@link BenchmarkConfig#workers}; the samples
  * inside a unit stay sequential so per-resolver samples remain comparable and jitter keeps
- * its meaning. Consecutive queries to one resolver are paced by
- * {@link BenchmarkConfig#MIN_RESOLVER_INTERVAL_MS} instead of a fixed 60 ms sleep per
- * sample, which was the dominant cost of the previous implementation.</p>
+ * its meaning.</p>
+ *
+ * <p>Control: {@link #pause()} stops new samples at the next sample boundary,
+ * {@link #resume()} continues, and {@link #cancel()} refuses new work, closes every open
+ * socket immediately and keeps the units that already completed. A cancelled run is a
+ * partial result, not an empty one.</p>
  */
 public final class BenchmarkEngine {
 
@@ -53,19 +57,39 @@ public final class BenchmarkEngine {
 
     private final Prober prober;
     private final EdgeProber edgeProber;
+    private final TcpHandshake handshake;
 
     private volatile boolean cancelled;
     private volatile boolean running;
     private volatile ExecutorService pool;
+    private volatile Thread coordinator;
+    private volatile ScanControl control = new ScanControl();
 
     public BenchmarkEngine(Prober prober, EdgeProber edgeProber) {
+        this(prober, edgeProber, TcpHandshake.real());
+    }
+
+    public BenchmarkEngine(Prober prober, EdgeProber edgeProber, TcpHandshake handshake) {
         if (prober == null || edgeProber == null) throw new IllegalArgumentException("probers required");
         this.prober = prober;
         this.edgeProber = edgeProber;
+        this.handshake = handshake;
     }
 
     public boolean isRunning() {
         return running;
+    }
+
+    public boolean isPaused() {
+        return control.isPaused();
+    }
+
+    public void pause() {
+        control.pause();
+    }
+
+    public void resume() {
+        control.resume();
     }
 
     public void start(final BenchmarkConfig config, final List<Resolver> resolvers,
@@ -75,6 +99,8 @@ public final class BenchmarkEngine {
         if (targets.isEmpty()) throw new IllegalArgumentException("select at least one target");
         running = true;
         cancelled = false;
+        control = new ScanControl();
+        if (prober instanceof Abortable) ((Abortable) prober).reset();
         final AtomicInteger threadIds = new AtomicInteger();
         ThreadFactory factory = new ThreadFactory() {
             @Override
@@ -85,21 +111,30 @@ public final class BenchmarkEngine {
             }
         };
         pool = Executors.newFixedThreadPool(config.workers, factory);
-        Thread coordinator = new Thread(new Runnable() {
+        Thread thread = new Thread(new Runnable() {
             @Override
             public void run() {
                 execute(config, resolvers, targets, listener);
             }
         }, "dns-benchmark");
-        coordinator.setDaemon(true);
-        coordinator.start();
+        thread.setDaemon(true);
+        coordinator = thread;
+        thread.start();
     }
 
-    /** Requests a stop; in-flight probes end when their socket timeout expires. */
+    /**
+     * Requests a stop. Every open socket is closed before this returns, so in-flight
+     * probes fail fast instead of waiting for their timeout, and no further sample is
+     * scheduled. Completed units are preserved in the final summary.
+     */
     public void cancel() {
         cancelled = true;
+        control.cancel();
+        if (prober instanceof Abortable) ((Abortable) prober).abort();
         ExecutorService p = pool;
         if (p != null) p.shutdownNow();
+        Thread thread = coordinator;
+        if (thread != null) thread.interrupt();
     }
 
     private void execute(BenchmarkConfig config, List<Resolver> resolvers,
@@ -107,6 +142,7 @@ public final class BenchmarkEngine {
         long startedAt = System.currentTimeMillis();
         List<UnitResult> units = Collections.synchronizedList(new ArrayList<UnitResult>());
         List<EdgeResult> edges = Collections.synchronizedList(new ArrayList<EdgeResult>());
+        final Map<String, Double> tcp = new ConcurrentHashMap<>();
         final AtomicInteger done = new AtomicInteger();
         int totalUnits = 0;
         for (TargetService target : targets) totalUnits += target.hosts.size() * resolvers.size();
@@ -130,10 +166,11 @@ public final class BenchmarkEngine {
         try {
             if (config.measureEdge) {
                 for (final TargetService target : targets) {
+                    if (cancelled) break;
                     futures.add(pool.submit(new Runnable() {
                         @Override
                         public void run() {
-                            if (cancelled) return;
+                            if (!control.await()) return;
                             inFlight.incrementAndGet();
                             try {
                                 EdgeResult edge = edgeProber.probe(target, config);
@@ -153,13 +190,36 @@ public final class BenchmarkEngine {
                     }));
                 }
             }
+            if (config.measureTcp && handshake != null) {
+                for (final Resolver resolver : resolvers) {
+                    if (cancelled) break;
+                    futures.add(pool.submit(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!control.await()) return;
+                            inFlight.incrementAndGet();
+                            try {
+                                double median = handshake.medianMillis(resolver.address,
+                                        DnsProber.DNS_PORT, Math.min(config.timeoutMs, 900));
+                                if (median > 0) tcp.put(resolver.key(), median);
+                                listener.onLog(median > 0 ? "DEBUG" : "DEBUG",
+                                        "TCP handshake " + resolver.name + ": "
+                                                + (median > 0 ? fmt(median) + " ms" : "no handshake"));
+                            } finally {
+                                inFlight.decrementAndGet();
+                            }
+                        }
+                    }));
+                }
+            }
             for (final Resolver resolver : resolvers) {
                 for (final TargetService target : targets) {
                     for (final String host : target.hosts) {
+                        if (cancelled) break;
                         futures.add(pool.submit(new Runnable() {
                             @Override
                             public void run() {
-                                if (cancelled) return;
+                                if (!control.await()) return;
                                 inFlight.incrementAndGet();
                                 try {
                                     UnitResult unit = measure(resolver, target, host, config,
@@ -195,25 +255,36 @@ public final class BenchmarkEngine {
             }
 
             for (Future<?> future : futures) {
-                try {
-                    future.get();
-                } catch (CancellationException e) {
-                    // cancelled before this unit started
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                } catch (ExecutionException e) {
-                    Throwable cause = e.getCause() == null ? e : e.getCause();
-                    listener.onLog("ERROR", "probe task failed: " + cause);
+                // Poll instead of blocking indefinitely: a stop must finish the run even if
+                // a worker is wedged inside a platform socket call.
+                while (true) {
+                    if (cancelled) break;
+                    try {
+                        future.get(150, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        break;
+                    } catch (java.util.concurrent.TimeoutException e) {
+                        // still running; re-check the cancel flag
+                    } catch (CancellationException e) {
+                        break;
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    } catch (ExecutionException e) {
+                        Throwable cause = e.getCause() == null ? e : e.getCause();
+                        listener.onLog("ERROR", "probe task failed: " + cause);
+                        break;
+                    }
                 }
+                if (cancelled) break;
             }
         } finally {
             ExecutorService p = pool;
             if (p != null) p.shutdown();
+            if (prober instanceof Abortable) ((Abortable) prober).closeAll();
             running = false;
             RunSummary summary = new RunSummary(units, edges, cancelled, startedAt,
                     System.currentTimeMillis() - startedAt, config, resolvers, targets,
-                    config.pathLabel(), "");
+                    config.pathLabel(), "", tcp, control.pausedMillis());
             listener.onLog(cancelled ? "WARN" : "INFO", (cancelled ? "run cancelled" : "run finished")
                     + " · " + units.size() + " units · " + (summary.durationMs / 1000.0) + " s");
             listener.onFinished(summary);
@@ -244,6 +315,10 @@ public final class BenchmarkEngine {
         String verifiedAddress = null;
         String verifyError = null;
 
+        if (!control.await()) {
+            return new UnitResult(resolver, target, host, new ArrayList<Double>(), 0,
+                    new ArrayList<String>(), false, null, "cancelled before the first probe");
+        }
         ProbeOutcome check = prober.probe(resolver, host, false, config);
         if (check.ok && check.address != null) {
             verified = true;
@@ -261,7 +336,7 @@ public final class BenchmarkEngine {
         int connectionFailures = 0;
         int invalidReplies = 0;
         for (int i = 0; i < config.samples; i++) {
-            if (cancelled) break;
+            if (!control.await()) break;
             if (i > 0) pacer.await(config.gapMs);
             ProbeOutcome outcome = prober.probe(resolver, host, true, config);
             if (outcome.ok) {

@@ -18,8 +18,8 @@ android {
         applicationId = "com.onlyicing.dnsconsole"
         minSdk = 24
         targetSdk = 34
-        versionCode = (System.getenv("VERSION_CODE") ?: "23").toInt()
-        versionName = (System.getenv("VERSION_NAME") ?: "2.2.0")
+        versionCode = (System.getenv("VERSION_CODE") ?: "24").toInt()
+        versionName = (System.getenv("VERSION_NAME") ?: "2.3.0")
     }
 
     if (keystorePropsFile.exists()) {

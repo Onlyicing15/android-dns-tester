@@ -102,20 +102,30 @@ public class MainActivitySmokeTest {
     }
 
     @Test
-    public void sortControlCyclesAndRowsStayEmptyWithoutARun() {
+    public void sortControlOpensTheRankingProfilesAndAppliesOne() {
         try (ActivityController<MainActivity> controller =
                      Robolectric.buildActivity(MainActivity.class)) {
             MainActivity activity = controller.setup().get();
             TextView sort = activity.findViewById(R.id.result_sort);
-            assertEquals("SORT: DNS", sort.getText().toString());
+            assertEquals("SORT: FASTEST", sort.getText().toString());
             activity.findViewById(R.id.result_sort).performClick();
-            assertEquals("SORT: JITTER", sort.getText().toString());
-            activity.findViewById(R.id.result_sort).performClick();
-            assertEquals("SORT: FAIL", sort.getText().toString());
-            activity.findViewById(R.id.result_sort).performClick();
-            assertEquals("SORT: NAME", sort.getText().toString());
-            activity.findViewById(R.id.result_sort).performClick();
-            assertEquals("SORT: DNS", sort.getText().toString());
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            android.app.Dialog latest = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertTrue("the sort control must open a dialog",
+                    latest instanceof androidx.appcompat.app.AlertDialog);
+            androidx.appcompat.app.AlertDialog dialog =
+                    (androidx.appcompat.app.AlertDialog) latest;
+            int index = 0;
+            com.onlyicing.dnsconsole.engine.RankProfile[] values =
+                    com.onlyicing.dnsconsole.engine.RankProfile.values();
+            for (int i = 0; i < values.length; i++) {
+                if (values[i] == com.onlyicing.dnsconsole.engine.RankProfile.MOST_STABLE) {
+                    index = i;
+                }
+            }
+            dialog.getListView().performItemClick(null, index, index);
+            assertEquals("SORT: " + com.onlyicing.dnsconsole.engine.RankProfile.MOST_STABLE.label
+                    .toUpperCase(java.util.Locale.US), sort.getText().toString());
             assertEquals(View.VISIBLE, activity.findViewById(R.id.result_empty).getVisibility());
         }
     }

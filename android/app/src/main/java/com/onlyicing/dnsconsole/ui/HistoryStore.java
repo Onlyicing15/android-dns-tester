@@ -324,6 +324,78 @@ public final class HistoryStore {
         return sb.toString();
     }
 
+    /**
+     * Compares two recorded runs by resolver address: median and jitter deltas, plus what
+     * appeared or disappeared. Only stored measurements are compared.
+     */
+    public static String compare(Entry current, Entry previous) {
+        if (current == null || previous == null) return "two runs are required";
+        StringBuilder sb = new StringBuilder();
+        sb.append("Run comparison\n");
+        sb.append("previous: ").append(previous.when()).append(" · ").append(previous.transport)
+                .append(" · ").append(previous.samples).append(" samples · ")
+                .append(previous.targetName).append('\n');
+        sb.append("current:  ").append(current.when()).append(" · ").append(current.transport)
+                .append(" · ").append(current.samples).append(" samples · ")
+                .append(current.targetName).append('\n');
+        if (!previous.targetKey.equals(current.targetKey)) {
+            sb.append("warning: different targets were measured\n");
+        }
+        if (!previous.transport.equals(current.transport)) {
+            sb.append("warning: different transports (different test conditions)\n");
+        }
+        java.util.Map<String, Row> before = new java.util.LinkedHashMap<>();
+        for (Row row : previous.rows) before.put(row.address.toLowerCase(Locale.ROOT), row);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        sb.append("\nresolver,address,previous_ms,current_ms,delta_ms,previous_jitter,current_jitter\n");
+        for (Row row : current.rows) {
+            String key = row.address.toLowerCase(Locale.ROOT);
+            seen.add(key);
+            Row old = before.get(key);
+            if (old == null) {
+                sb.append(csvField(row.name)).append(',').append(csvField(row.address))
+                        .append(",new,").append(fmt(row.median)).append(",,")
+                        .append(fmt(old == null ? 0 : old.jitter)).append(',')
+                        .append(fmt(row.jitter)).append('\n');
+                continue;
+            }
+            double delta = row.median - old.median;
+            sb.append(csvField(row.name)).append(',').append(csvField(row.address)).append(',')
+                    .append(fmt(old.median)).append(',').append(fmt(row.median)).append(',')
+                    .append(String.format(Locale.US, "%+.1f", delta)).append(',')
+                    .append(fmt(old.jitter)).append(',').append(fmt(row.jitter)).append('\n');
+        }
+        for (Row row : previous.rows) {
+            if (!seen.contains(row.address.toLowerCase(Locale.ROOT))) {
+                sb.append(csvField(row.name)).append(',').append(csvField(row.address))
+                        .append(',').append(fmt(row.median)).append(",removed,,")
+                        .append(fmt(row.jitter)).append(",\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    /** CSV for a partial unit set (a run still in progress, or a discovery scan). */
+    public static String partialCsv(List<com.onlyicing.dnsconsole.engine.UnitResult> units,
+                                     String targetKey) {
+        if (units == null || targetKey == null) return "target,resolver,address,median_ms\n";
+        List<ResultRow> rows = com.onlyicing.dnsconsole.engine.RunSummary.rowsFor(units, targetKey);
+        StringBuilder sb = new StringBuilder();
+        sb.append("target,resolver,address,country,median_ms,jitter_ms,p95_ms,samples,fail_pct,rank,eligible\n");
+        for (ResultRow row : rows) {
+            sb.append(csvField(row.target.name)).append(',')
+                    .append(csvField(row.resolver.name)).append(',')
+                    .append(csvField(row.resolver.address)).append(',')
+                    .append(csvField(row.resolver.hasCountry() ? row.resolver.countryCode : ""))
+                    .append(',').append(fmt(row.median)).append(',')
+                    .append(fmt(row.jitter)).append(',').append(fmt(row.p95)).append(',')
+                    .append(row.samples.size()).append(',')
+                    .append(fmt(100.0 - row.successRate * 100.0)).append(',')
+                    .append(row.rank).append(',').append(row.eligible ? "yes" : "no").append('\n');
+        }
+        return sb.toString();
+    }
+
     public static String resultsCsv(RunSummary summary) {
         StringBuilder sb = new StringBuilder();
         sb.append("target,resolver,address,median_ms,jitter_ms,p95_ms,min_ms,max_ms,fail_pct,attempts,rank,eligible,edge_connect_ms\n");

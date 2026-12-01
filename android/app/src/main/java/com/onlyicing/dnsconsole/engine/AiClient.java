@@ -95,6 +95,88 @@ public final class AiClient {
         thread.start();
     }
 
+    /**
+     * Builds a factual prompt from a row set that may be partial (a run still in progress)
+     * or a selected subset. Large tables are summarised: the model sees a bounded top slice
+     * plus counts, country statistics and anomalies, never thousands of raw rows.
+     */
+    public static String buildPrompt(List<ResultRow> rows, String conditions, String scope,
+                                     int totalRows, String pathLabel) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Measured DNS data from an Android phone.\n\n");
+        sb.append("Scope: ").append(scope).append(" · rows in this view: ").append(rows.size());
+        if (totalRows > rows.size()) sb.append(" of ").append(totalRows);
+        sb.append('\n');
+        if (conditions != null && !conditions.isEmpty()) {
+            sb.append("Conditions: ").append(conditions).append('\n');
+        }
+        if (pathLabel != null && !pathLabel.isEmpty()) {
+            sb.append("Network path: ").append(pathLabel).append('\n');
+        }
+        sb.append("Method: every timed DNS query used a random leading label so it could not be ")
+                .append("served from cache; the clock covers only the DNS exchange. ")
+                .append("TCP means a separate handshake to the resolver on port 53.\n\n");
+
+        int eligible = 0;
+        int unverified = 0;
+        int lossy = 0;
+        int spiky = 0;
+        int withTcp = 0;
+        java.util.Map<String, Integer> countries = new java.util.LinkedHashMap<>();
+        for (ResultRow row : rows) {
+            if (row.eligible) eligible++;
+            if (row.verifiedHosts < row.hostCount) unverified++;
+            if (row.successRate < 0.999) lossy++;
+            if (row.median > 0 && row.jitter > row.median * 2) spiky++;
+            if (row.tcpMs > 0) withTcp++;
+            String country = row.resolver.hasCountry() ? row.resolver.countryCode : "unknown";
+            Integer count = countries.get(country);
+            countries.put(country, count == null ? 1 : count + 1);
+        }
+        sb.append("Summary: ").append(eligible).append(" eligible, ").append(rows.size() - eligible)
+                .append(" not eligible, ").append(unverified).append(" with an unverified host, ")
+                .append(lossy).append(" with missed replies, ").append(spiky)
+                .append(" with jitter above twice their median, ").append(withTcp)
+                .append(" with a TCP handshake measurement.\n");
+        if (!countries.isEmpty()) {
+            sb.append("Countries in this view: ");
+            boolean first = true;
+            for (java.util.Map.Entry<String, Integer> entry : countries.entrySet()) {
+                if (!first) sb.append(", ");
+                first = false;
+                sb.append(entry.getKey()).append('=').append(entry.getValue());
+            }
+            sb.append('\n');
+        }
+
+        int limit = rows.size() > 60 ? 12 : rows.size();
+        sb.append("\nresolver | address | country | median_ms | jitter_ms | p95_ms | samples | ")
+                .append("failures_pct | tcp_ms | confidence_pct | eligible | rank\n");
+        for (int i = 0; i < limit; i++) {
+            ResultRow row = rows.get(i);
+            sb.append(row.resolver.name).append(" (").append(row.resolver.address).append(") | ")
+                    .append(row.resolver.hasCountry() ? row.resolver.countryCode : "unknown").append(" | ")
+                    .append(fmt(row.median)).append(" | ")
+                    .append(fmt(row.jitter)).append(" | ")
+                    .append(fmt(row.p95)).append(" | ")
+                    .append(row.samples.size()).append(" | ")
+                    .append(String.format(Locale.US, "%.1f", 100.0 - row.successRate * 100.0))
+                    .append(" | ")
+                    .append(row.tcpMs > 0 ? fmt(row.tcpMs) : "not measured").append(" | ")
+                    .append(Ranking.confidencePercent(row)).append(" | ")
+                    .append(row.eligible ? "yes" : "no").append(" | ")
+                    .append(row.rank == 0 ? "-" : String.valueOf(row.rank)).append('\n');
+        }
+        if (limit < rows.size()) {
+            sb.append("… and ").append(rows.size() - limit)
+                    .append(" more rows, omitted to keep the summary bounded.\n");
+        }
+        sb.append("\nGive: (1) the best resolver and one backup, (2) the numbers that justify ")
+                .append("each, (3) any caveats visible in the data — especially rows that were ")
+                .append("not eligible or whose country is unknown. Do not invent measurements.");
+        return sb.toString();
+    }
+
     /** Builds a compact, factual prompt from a finished run. */
     public static String buildPrompt(RunSummary summary, String activeTargetKey) {
         StringBuilder sb = new StringBuilder();

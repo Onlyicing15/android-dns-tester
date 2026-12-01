@@ -28,6 +28,8 @@ public final class BenchmarkConfig {
     public final int timeoutMs;
     public final int workers;
     public final boolean measureEdge;
+    /** Measure a real TCP handshake to each resolver (three connects, median). */
+    public final boolean measureTcp;
     /** Extra spacing between samples of one unit; 0 keeps only the per-resolver floor. */
     public final int gapMs;
     /** AUTO, VPN, DIRECT; recorded with the results. */
@@ -41,11 +43,17 @@ public final class BenchmarkConfig {
 
     public BenchmarkConfig(boolean tcp, int samples, int timeoutMs, int workers, boolean measureEdge,
                            int gapMs, String path, SocketProvider sockets) {
+        this(tcp, samples, timeoutMs, workers, measureEdge, true, gapMs, path, sockets);
+    }
+
+    public BenchmarkConfig(boolean tcp, int samples, int timeoutMs, int workers, boolean measureEdge,
+                           boolean measureTcp, int gapMs, String path, SocketProvider sockets) {
         this.tcp = tcp;
         this.samples = clamp(samples, MIN_SAMPLES, MAX_SAMPLES);
         this.timeoutMs = clamp(timeoutMs, 250, 5000);
         this.workers = clamp(workers, MIN_WORKERS, MAX_WORKERS);
         this.measureEdge = measureEdge;
+        this.measureTcp = measureTcp;
         this.gapMs = clamp(gapMs, 0, 250);
         this.path = path == null || path.trim().isEmpty() ? "AUTO" : path.trim();
         this.sockets = sockets;
@@ -61,7 +69,14 @@ public final class BenchmarkConfig {
 
     /** Same settings but routed through another path (used by the VPN/Direct comparison). */
     public BenchmarkConfig withPath(String newPath, SocketProvider provider) {
-        return new BenchmarkConfig(tcp, samples, timeoutMs, workers, measureEdge, gapMs, newPath, provider);
+        return new BenchmarkConfig(tcp, samples, timeoutMs, workers, measureEdge, measureTcp,
+                gapMs, newPath, provider);
+    }
+
+    /** Same settings with another sample count (used by the discovery deep phase). */
+    public BenchmarkConfig withSamples(int newSamples) {
+        return new BenchmarkConfig(tcp, newSamples, timeoutMs, workers, measureEdge, measureTcp,
+                gapMs, path, sockets);
     }
 
     /** One worker per core, clamped to a range that keeps a phone usable. */

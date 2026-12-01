@@ -620,3 +620,102 @@ classes (`MtuDiagnostics`, `NetworkScanner`, `NetworkReportDialog`, `PathRoute`,
   itself was not driven.
 - The `v*` CI workflow still cannot sign without the keystore secret, so the
   released APK was built and signed locally.
+
+---
+
+## 9. 2.3.0 — discovery, country control, pause/stop and ranking profiles
+
+Status words as defined at the top: **implemented** (in the tree, compiles),
+**tested** (automated test in this repo), **build-verified** (inspected in the
+packaged APK), **device-verified** (installed on hardware). Nothing in this
+section is device-verified.
+
+### 9.1 Discovery pipeline
+
+**Implemented** as a standalone `ScanSession` (not a rewrite of
+`RunController`/`BenchmarkEngine`): a `DiscoveryPlanner` turns a `DiscoverySpec`
+(manual selection, CIDR/start-end ranges, seed countries, random addresses,
+exclusions, limits, mode, checkpoint) into a bounded candidate list; the session
+then screens, deepens, measures a TCP handshake, geo-locates and checkpoints.
+Discovery results are added to the app resolver list and benchmarked normally.
+
+**Tested**: `IpRangeTest` (IPv4, IPv6, CIDR, start-end, malformed, oversized),
+`DiscoveryPlannerTest` (modes, country filter, exclusions, duplicates, manual
+entries kept under a country filter, no bias against a country),
+`ScanSessionTest` (screening → deep, TCP, country lookups, checkpoint/resume,
+cancellation), `DiscoveryPerformanceTest` (screening vs probing every address:
+`naive=270 probes/4388 ms`, 4.2× wall-clock reduction at the same coverage).
+
+### 9.2 Country detection
+
+**Implemented**: `CountryDetector` queries each resolver **three times per
+source** across `ipwho.is`, `ipapi.co` and `rdap.org` over HTTPS, records every
+answer, and derives confidence (HIGH only with ≥3 agreeing answers from ≥2
+sources; MEDIUM at ≥75% agreement from one source; DISAGREEMENT at LOW
+otherwise; unknown when no source answers). Active probes call the detector once;
+the discover dialog's **DETECT COUNTRIES** action runs it standalone.
+
+**Tested**: `CountryDetectorTest` — three attempts per resolver, agreement,
+disagreement, unavailable sources, malformed JSON, and that an unresolved
+resolver is reported as unknown rather than guessed. Country lookups on their own
+thread during a benchmark are covered by `ScanSessionTest`.
+
+### 9.3 Pause, stop, large scans
+
+**Implemented**: `BenchmarkEngine` polls a `ScanControl` between samples,
+supports pause (no new samples; in-flight probe finishes; paused time excluded)
+and hard cancel (abort flag, thread interrupt, socket registry reset, polled
+futures, pool shutdown). Discovery checkpoints every ≥500 ms and can resume.
+Progress/ETA already existed and now also account for paused time.
+
+**Tested**: `BenchmarkControlTest` (cancel stops scheduling and preserves
+completed units; pause holds at a boundary and resume completes; concurrent
+cancellation is safe), `ScanSessionTest` (checkpoint reload, cancellation closes
+the pool), the whole existing `BenchmarkEngineTest` suite unchanged.
+
+### 9.4 Ranking
+
+**Implemented**: `RankProfile` + `RankWeights` with the ten profiles required
+(Fastest, Gaming, Most stable, Most reliable, Lowest jitter, Lowest p95, Best TCP,
+Country ranking, Balanced, Custom), normalised measured metrics, eligibility
+gating, confidence and failure weighting, TCP fallback labelling, per-country
+ranks, and `Ranking.explain` for the row detail and the AI prompt.
+
+**Tested**: `RankingProfilesTest` (each profile orders by its stated metric,
+custom weights change the order, Fastest preserves legacy median→jitter→failure,
+missing TCP falls back and is flagged, ineligible rows are not first,
+explanation names the deciding metric).
+
+### 9.5 Live results, AI, export, history
+
+**Implemented**: the table re-ranks and filters on every streamed unit;
+`ANALYSE WITH AI` offers all rows / top 10 / selected resolvers and builds a
+bounded prompt from partial results; CSV exports the displayed rows including a
+partial run; history entries can be compared with the previous run.
+
+**Tested**: `AiPromptTest` (100-row summary is bounded, country statistics,
+missing TCP stated, partial scope labelled, completed-run path intact),
+`HistoryCompareTest` (median/jitter deltas, new and removed resolvers, different
+target/transport warnings), `DiscoveryStoreTest` (profiles, last plan, country
+persistence), `DiscoveryDialogTest` (plan rendering, mode chip, range and
+exclusion wiring), `MainActivitySmokeTest` (ranking profile dialog applies a
+profile).
+
+### 9.6 Verification summary (2.3.0)
+
+- `:app:testDebugUnitTest`: **190 tests, 0 failures**.
+- Signed release build: `dns-console-2.3.0.apk`, **2,872,179 bytes**,
+  `versionCode=24`, `versionName=2.3.0`, `com.onlyicing.dnsconsole`,
+  sha256 `51dd2b86f34732ab1868d8fe834c4462b7630ca8dddce20775da7662eae56827`,
+  `apksigner verify` OK, signer `CN=DNS Console, O=Onlyicing1`
+  (`0f0cec62…397394`).
+
+### 9.7 Not verified (2.3.0)
+
+- **No device or emulator** (no `/dev/kvm`): real ISP country results, VPN/Direct
+  discovery paths, and on-device large-font layouts are unverified. Discovery
+  probes use the default path; VPN/Direct binding applies to the benchmark run.
+- Geo sources are public services; a resolver may be unlocatable or contested, in
+  which case the app reports unknown/disagreement.
+- The discovery plan's candidate cap and the seed catalogue are code-reviewed and
+  unit-tested, but not validated against a live network here.

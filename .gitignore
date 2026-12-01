@@ -22,3 +22,5 @@ android/keystore.properties
 .env.*
 *.pem
 *.key
+
+publish/dns-tester-android/

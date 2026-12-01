@@ -88,6 +88,23 @@
             android:textSize="12sp" />
 
         <TextView
+            android:id="@+id/btn_pause"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="27dp"
+            android:layout_marginEnd="5dp"
+            android:background="@drawable/bg_button_ghost"
+            android:gravity="center"
+            android:letterSpacing="0.08"
+            android:minWidth="58dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="PAUSE"
+            android:textColor="@color/text_dim"
+            android:textSize="9sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/btn_stop"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
