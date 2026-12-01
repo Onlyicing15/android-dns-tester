@@ -15,4 +15,14 @@
         <item name="android:colorEdgeEffect">@color/accent</item>
         <item name="android:colorControlActivated">@color/accent</item>
     </style>
+
+    <!--
+      Starting theme: the console background with the Pinglens mark, shown until the first
+      frame. MainActivity switches to Theme.DnsConsole in onCreate(), so the splash never
+      lingers after the workspace is ready.
+    -->
+    <style name="Theme.Pinglens.Start" parent="Theme.DnsConsole">
+        <item name="android:windowBackground">@drawable/bg_splash</item>
+        <item name="android:windowDisablePreview">false</item>
+    </style>
 </resources>

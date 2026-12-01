@@ -104,11 +104,11 @@ public class ThemeLiveUpdateTest {
         assertEquals(metricBase * 1.5f, metric.getTextSize(), 1.0f);
         assertEquals(headingBase, heading.getTextSize(), 1.0f);
 
-        // Far beyond the old 1.30 ceiling.
+        // Far beyond the old 1.30 ceiling (2.2.0 raised the maximum to 3.00x).
         settings.setFontScale(UiSettings.FONT_SCALE_MAX);
         settings.setCategoryScale(UiSettings.SCALE_METRIC, 1f);
         ThemeApplier.applyFull(activity, settings);
-        assertEquals(metricBase * 2.0f, metric.getTextSize(), 1.0f);
+        assertEquals(metricBase * UiSettings.FONT_SCALE_MAX, metric.getTextSize(), 1.0f);
     }
 
     @Test

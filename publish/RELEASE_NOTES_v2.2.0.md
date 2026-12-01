@@ -105,3 +105,51 @@ and copy/export of the whole comparison.
 - Path MTU is a DNS-payload estimate (a lower bound), not a raw ICMP PMTU probe.
 - The tag-triggered CI release workflow still needs a keystore secret; this APK was
   built and signed locally with the repository keystore.
+
+---
+
+## Second 2.2.0 cut (versionCode 23): model-browser fix, Pinglens branding, bufferbloat
+
+### AI model browser crash — fixed at the cause
+
+Tapping **FREE** or **PAID** crashed the app: the row root was a plain `View` that the
+adapter cast to `ViewGroup` to attach its cells, so the first bound row threw
+`ClassCastException`. Rows now use a `LinearLayout` root, and the same pass made names and
+prices null-safe (`NaN`/`null` pricing no longer renders `$NaN`), kept the active filter
+across a refresh, kept fetch errors visible, and stopped 3× text clipping the columns.
+Regression coverage: filtering, selection + USE, refresh, HTTP errors, empty catalogs,
+malformed JSON and null pricing.
+
+### The app is now Pinglens
+
+New name and visual identity for a measurement tool, not a VPN: console navy, a mint
+measurement ring crossed by a white latency pulse and a single sample dot. Applied to the
+launcher icon (adaptive, monochrome, legacy, round), the Android 12 and pre-12 splash, the
+rail badge, the about panel and every copy/export label. The package id is unchanged, so
+settings, history and the update path survive.
+
+### Bufferbloat / loaded-latency test (new)
+
+**NET → BUFFERBLOAT TEST** measures idle latency, latency during a real download, during a
+real upload, and during both at once:
+
+- real HTTP traffic over the same verified VPN/Direct binding as the latency probes
+- TCP-handshake probes every 250 ms, with jitter and loss per phase
+- added latency, A–F grades per phase, and a verdict: download-side, upload-side or both
+- advice for ingress shaping / egress SQM (cake, fq_codel) — and an explicit statement that
+  the app cannot change router settings
+- hard byte budgets and durations (25 MB down / 10 MB up / 6 s per phase by default, all
+  adjustable), a warning before any traffic, and immediate release on cancel or close
+- live timeline, per-phase table, confidence, and history entries compared across paths
+
+### Readability
+
+Text scaling now goes to **3.00×** (with per-category multipliers), the model browser and
+every panel were re-checked at 2.0×, 2.5× and 3.0× in portrait and landscape.
+
+### Verification
+
+- **122 JVM tests pass**, including a loopback HTTP/TCP integration test that proves the
+  bufferbloat numbers come from real transferred bytes, and cancellation tests that prove the
+  load stops.
+- Signed APK, sha256 `5cc42bcc0c20420de3432d3df3da0599ae2d4ab057717131cf96ed4f08bb7273`.

@@ -16,17 +16,13 @@
         android:paddingTop="8dp"
         android:paddingBottom="8dp">
 
-        <TextView
+        <ImageView
             android:layout_width="36dp"
-            android:layout_height="wrap_content"
-            android:minHeight="26dp"
+            android:layout_height="36dp"
             android:background="@drawable/bg_button_primary"
-            android:gravity="center"
-            android:letterSpacing="0.02"
-            android:text="DNS"
-            android:textColor="@color/on_accent"
-            android:textSize="9sp"
-            android:textStyle="bold" />
+            android:contentDescription="@string/app_name"
+            android:padding="8dp"
+            android:src="@drawable/ic_brand_mark" />
 
         <View
             android:layout_width="26dp"

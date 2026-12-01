@@ -89,6 +89,46 @@ public class LargeTextLayoutTest {
     }
 
     @Test
+    public void twoAndAHalfAndThreeTimesDoNotBreakTheWorkspace() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        UiSettings settings = new UiSettings(activity);
+        settings.reset();
+        for (float scale : new float[]{2.0f, 2.5f, 3.0f}) {
+            settings.setFontScale(scale);
+            settings.setCategoryScale(UiSettings.SCALE_METRIC, 1.4f);
+            ThemeApplier.applyFull(activity, settings);
+            layout(activity);
+            assertTrue("scale " + scale + ": the workspace must keep a usable height",
+                    activity.findViewById(R.id.workspace_test).getMeasuredHeight() > 0);
+            assertTrue("scale " + scale + ": the resolver list must not collapse",
+                    activity.findViewById(R.id.resolver_list).getMeasuredHeight() > 0);
+            assertTrue("scale " + scale + ": the config readouts must stay visible",
+                    activity.findViewById(R.id.samples_value).getMeasuredHeight() > 0);
+            assertTrue("scale " + scale + ": the run button must stay visible",
+                    activity.findViewById(R.id.btn_run).getMeasuredWidth() > 0);
+            assertNoClipping(activity.findViewById(R.id.panel_topbar_root),
+                    "topbar@" + scale);
+            assertNoClipping(activity.findViewById(R.id.metric_dns_value), "metrics@" + scale);
+        }
+        assertEquals(3.0f, settings.fontScale(), 0.001f);
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h400dp-land-xxhdpi")
+    public void landscapeAtLargeTextKeepsPanelsMeasured() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        UiSettings settings = new UiSettings(activity);
+        settings.reset();
+        settings.setFontScale(2.0f);
+        ThemeApplier.applyFull(activity, settings);
+        layout(activity);
+        assertTrue(activity.findViewById(R.id.workspace_test).getMeasuredHeight() > 0);
+        assertTrue(activity.findViewById(R.id.resolver_list).getMeasuredHeight() > 0);
+        assertTrue(activity.findViewById(R.id.target_list).getMeasuredHeight() > 0);
+        assertNoClipping(activity.findViewById(R.id.panel_topbar_root), "wide-topbar");
+    }
+
+    @Test
     public void rtlLayoutKeepsEverythingMeasured() {
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         UiSettings settings = new UiSettings(activity);

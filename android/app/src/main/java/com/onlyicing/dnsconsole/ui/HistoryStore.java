@@ -3,6 +3,7 @@ package com.onlyicing.dnsconsole.ui;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.onlyicing.dnsconsole.engine.BufferbloatAnalyzer;
 import com.onlyicing.dnsconsole.engine.EdgeResult;
 import com.onlyicing.dnsconsole.engine.ResultRow;
 import com.onlyicing.dnsconsole.engine.RunSummary;
@@ -161,6 +162,145 @@ public final class HistoryStore {
 
     public void clear() {
         prefs.edit().remove("runs").apply();
+    }
+
+    /** One loaded-latency (bufferbloat) run: medians per phase plus the verdict inputs. */
+    public static final class BloatEntry {
+        public final long at;
+        public final String path;
+        public final double idle;
+        public final double download;
+        public final double upload;
+        public final double combined;
+        public final int downGrade;
+        public final int upGrade;
+        public final long downBytes;
+        public final long upBytes;
+        public final long durationMs;
+        public final boolean cancelled;
+
+        BloatEntry(long at, String path, double idle, double download, double upload,
+                   double combined, int downGrade, int upGrade, long downBytes, long upBytes,
+                   long durationMs, boolean cancelled) {
+            this.at = at;
+            this.path = path;
+            this.idle = idle;
+            this.download = download;
+            this.upload = upload;
+            this.combined = combined;
+            this.downGrade = downGrade;
+            this.upGrade = upGrade;
+            this.downBytes = downBytes;
+            this.upBytes = upBytes;
+            this.durationMs = durationMs;
+            this.cancelled = cancelled;
+        }
+
+        public String when() {
+            return new SimpleDateFormat("dd MMM HH:mm", Locale.US).format(new Date(at));
+        }
+
+        public double increase(double phase) {
+            return idle > 0 && phase > 0 ? phase - idle : -1;
+        }
+    }
+
+    /** Keeps the last 20 loaded-latency runs so both paths can be compared over time. */
+    public void addBufferbloat(BufferbloatAnalyzer.Result result) {
+        if (result == null || result.idle == null || !result.idle.measured()) return;
+        try {
+            JSONArray array = new JSONArray(prefs.getString("bufferbloat", "[]"));
+            JSONObject entry = new JSONObject();
+            entry.put("at", result.startedAt);
+            entry.put("path", result.pathLabel);
+            entry.put("idle", round(result.idle.median));
+            entry.put("down", result.download == null ? 0 : round(result.download.median));
+            entry.put("up", result.upload == null ? 0 : round(result.upload.median));
+            entry.put("both", result.combined == null ? 0 : round(result.combined.median));
+            entry.put("downGrade", gradeInt(result.grade(result.download)));
+            entry.put("upGrade", gradeInt(result.grade(result.upload)));
+            entry.put("downBytes", result.downloadBytes);
+            entry.put("upBytes", result.uploadBytes);
+            entry.put("duration", result.durationMs);
+            entry.put("cancelled", result.cancelled);
+            JSONArray next = new JSONArray();
+            next.put(entry);
+            for (int i = 0; i < array.length() && next.length() < 20; i++) {
+                JSONObject existing = array.optJSONObject(i);
+                if (existing != null) next.put(existing);
+            }
+            prefs.edit().putString("bufferbloat", next.toString()).apply();
+        } catch (Exception ignored) {
+            // An unencodable result is simply not stored.
+        }
+    }
+
+    public List<BloatEntry> bufferbloat() {
+        List<BloatEntry> out = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(prefs.getString("bufferbloat", "[]"));
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                out.add(new BloatEntry(object.optLong("at"), object.optString("path", ""),
+                        object.optDouble("idle", 0), object.optDouble("down", 0),
+                        object.optDouble("up", 0), object.optDouble("both", 0),
+                        object.optInt("downGrade", 0), object.optInt("upGrade", 0),
+                        object.optLong("downBytes"), object.optLong("upBytes"),
+                        object.optLong("duration"), object.optBoolean("cancelled")));
+            }
+        } catch (Exception ignored) {
+            // Corrupt history reads as empty.
+        }
+        return out;
+    }
+
+    public static String bufferbloatCsv(List<BloatEntry> entries) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("run_started,path,idle_ms,download_ms,upload_ms,combined_ms,"
+                + "download_added_ms,upload_added_ms,down_grade,up_grade,down_bytes,up_bytes,"
+                + "duration_ms,cancelled\n");
+        for (BloatEntry entry : entries) {
+            sb.append(new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+                            .format(new Date(entry.at))).append(',')
+                    .append(csvField(entry.path)).append(',')
+                    .append(fmt(entry.idle)).append(',')
+                    .append(fmt(entry.download)).append(',')
+                    .append(fmt(entry.upload)).append(',')
+                    .append(fmt(entry.combined)).append(',')
+                    .append(fmt(entry.increase(entry.download))).append(',')
+                    .append(fmt(entry.increase(entry.upload))).append(',')
+                    .append(gradeLetter(entry.downGrade)).append(',')
+                    .append(gradeLetter(entry.upGrade)).append(',')
+                    .append(entry.downBytes).append(',')
+                    .append(entry.upBytes).append(',')
+                    .append(entry.durationMs).append(',')
+                    .append(entry.cancelled).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static int gradeInt(String grade) {
+        if (grade == null || grade.isEmpty()) return 0;
+        switch (grade.charAt(0)) {
+            case 'A': return 5;
+            case 'B': return 4;
+            case 'C': return 3;
+            case 'D': return 2;
+            case 'F': return 1;
+            default: return 0;
+        }
+    }
+
+    private static String gradeLetter(int value) {
+        switch (value) {
+            case 5: return "A";
+            case 4: return "B";
+            case 3: return "C";
+            case 2: return "D";
+            case 1: return "F";
+            default: return "?";
+        }
     }
 
     public static String csv(List<Entry> entries) {

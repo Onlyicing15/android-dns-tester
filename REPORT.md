@@ -338,6 +338,159 @@ artifact below was built and signed locally.
 
 ---
 
+## 9. v2.2.0 (second cut) — model-browser crash, Pinglens branding, bufferbloat
+
+This section covers the additional 2.2.0 scope on top of §8. Status words as before.
+
+### 9.1 The AI model browser crash
+
+**Symptom:** the app died when FREE or PAID was tapped in the model browser.
+
+**Root cause:** `ModelBrowserDialog.Adapter.onCreateViewHolder` created the row root with
+`new View(parent.getContext())`, while `Holder`'s constructor attached the five cells with
+`((ViewGroup) itemView).addView(row)`. The first row ever bound therefore threw
+`java.lang.ClassCastException: android.view.View cannot be cast to android.view.ViewGroup`.
+It surfaced on the filter tap because that is when the list is first populated with rows
+(the dialog opens on an async fetch, so the free/paid tap was usually the first bind).
+
+**Fix (cause, not symptom):** the row root is now a `LinearLayout` built by the adapter, so
+the cast is gone by construction. The same pass removed the adjacent defects that would have
+crashed or misbehaved next:
+
+- null-safe names/providers and price parsing (`NaN`/`Infinity`/JSON `null` no longer produce
+  `"null"` names or `$NaN` labels);
+- a refresh now re-applies the active FREE/PAID filter instead of silently resetting to ALL;
+- a fetch error stays visible when a filter is tapped (previously `applyFilters` hid it);
+- the selection is kept inside the visible list, so USE cannot return a filtered-out model;
+- fixed 22 dp row heights became wrap-content with a minimum height, so 3× text no longer
+  clips the columns.
+
+**Tests:** `ModelBrowserDialogTest` (6 tests) lays the dialog out for real — binding rows is
+exactly what used to throw — and covers FREE/PAID/ALL filtering, row selection + USE
+(saving the choice), refresh keeping the filter, HTTP-error and empty catalogs, malformed
+JSON, missing/NaN pricing and 3× text.
+
+### 9.2 Branding: Pinglens
+
+The old name ("DNS Console") described one protocol, and the icon was a purple/magenta
+globe-plus-crosshair that read as "VPN" at launcher size. The product measures DNS, latency,
+jitter, loss, MTU and loaded latency — it is a measuring instrument, not a tunnel.
+
+**Names considered** (all checked against the brief: testing, precision, network
+intelligence; no VPN vocabulary):
+
+| Candidate | Why it was considered | Why not chosen |
+|---|---|---|
+| **Pinglens** | "ping" is the gamer's word for latency; "lens" is the diagnostic/inspection half; short, one word, easy to say and type | — **chosen** |
+| Netrace | network + trace, technical feel | reads like a traceroute utility only |
+| Hopscout | explorers/probes hops, memorable | playful, less precise |
+| Latenscope | literally latency + scope | long, harder to say |
+| Netpulse | pulse = latency trace | very common in networking products |
+| Pingpoint | pinpoints the problem | "Pingpoint" collides with point-of-sale naming |
+
+**Chosen:** **Pinglens** — it says *what the app does* (measure latency), fits the gaming
+user, carries no VPN connotation, and gives a mark that works at 48 px.
+
+**Identity:** console navy `#0B1220` surface, mint `#37E0B0` measurement ring, a white
+ECG-style pulse crossing the ring, and a single blue sample dot. The mark is a lens (a
+measurement instrument) crossed by the signal being measured; no shield, no tunnel, no
+neon grid. It was reviewed as rendered PNGs at 432, 192, 96 and 48 px before committing
+(`BrandRenderTest` writes them to `build/reports/brand/`).
+
+**Applied consistently:** `app_name`, launcher icon (adaptive + monochrome + legacy + round),
+Android 12 splash (`windowSplashScreen*`), pre-12 splash drawable, a `Theme.Pinglens.Start`
+starting theme that the activity leaves in `onCreate`, the rail badge (now the mark instead of
+the text "DNS"), the about panel, every copy/export label and the provider request header.
+The package id stays `com.onlyicing.dnsconsole` (no migration, settings and history survive).
+
+**Tests:** `BrandingTest` asserts the name in resources and in the manifest label, that all
+five icon layers and both splash assets resolve, and that the about panel shows the new brand
+and no longer contains the old one.
+
+### 9.3 Bufferbloat / loaded-latency analyzer
+
+New engine classes, no new dependencies:
+
+- `BufferbloatConfig` — idle/phase/warm-up durations, probe interval/timeout, per-direction
+  byte budgets, optional throttle, endpoints, probe host/port and the `SocketProvider` path.
+- `LoadGenerator` — real HTTP download (streaming GET) and upload (chunked POST) over the
+  run's sockets; stops at the byte budget, on request, or on failure; counts only bytes that
+  actually moved; closes the connection in a `finally`.
+- `LatencySampler` — TCP-handshake probe loop (250 ms default) recording RTT, failure and
+  error text per sample.
+- `BufferbloatTest` — runs idle → download → upload → combined, streaming samples to the UI,
+  cancelling both the load and the sampler, and keeping partial samples when cancelled.
+- `BufferbloatAnalyzer` — pure statistics (median, p95, min/max, jitter, loss), added latency
+  per phase, A–F bands (A <30 ms, B <60, C <100, D <200, F ≥200 added), primary finding
+  (download / upload / both / none), confidence from probe counts, recommendations and the
+  plain-text report with method and limits.
+
+**Not simulated:** every number comes from a handshake that happened while real bytes were
+being transferred. `BufferbloatLiveTest` proves it against a loopback HTTP server and TCP
+endpoint, asserting both sides' byte counters are non-zero and that the medians are timed
+values.
+
+**Bounded by design:** the dialog states the traffic estimate before START
+("up to 25 MB down + 8 MB up across 3 load phases…"), duration and budget are adjustable
+(4/6/10 s; 10/25/50 MB), the generator never exceeds the budget, and `cancel()` or closing the
+dialog stops the load and the sampler. Closing the dialog cannot leave traffic running.
+
+**Verdict and advice:** the result names download-side, upload-side or both, and the advice
+is conditional on the measurements (ingress shaping, egress SQM/cake, shared-queue suspicion
+when the combined phase is worse than either alone, Wi-Fi jitter, load-induced loss). The last
+line always states that the app has no access to the router and cannot change its settings —
+there is no such functionality, so nothing claims it.
+
+**Integration:** results are stored in `HistoryStore` (20 runs, with path label, medians,
+grades and bytes), shown in the NET report next to DNS/TCP/MTU, compared VPN-vs-Direct when
+both paths have a run, and exported in the bufferbloat CSV. The run uses the selected path's
+verified binding, so a VPN run is measurably a VPN run.
+
+### 9.4 Text readability
+
+The maximum scale went from 2.00× to **3.00×** (with per-category multipliers up to 2.00× and
+an effective ceiling of 3.60×), the "All text" stepper moves in 0.1 steps, and the model
+browser rows stopped using fixed 22 dp heights. `LargeTextLayoutTest` now checks 2.0×, 2.5×
+and 3.0× in portrait plus 2.0× in landscape, asserting the workspace, resolver list, numeric
+readouts and run button stay measured and that no label is shorter than its line height.
+
+### 9.5 Verification for this cut
+
+`./gradlew :app:testDebugUnitTest` — **122 tests, all passing** (98 from §8 plus 24 new).
+New suites: `ModelBrowserDialogTest` (6), `BufferbloatAnalyzerTest` (8), `BufferbloatLiveTest`
+(3, real loopback traffic), `BufferbloatDialogTest` (2), `BrandingTest` (3), `BrandRenderTest`
+(asset render), plus the extended `LargeTextLayoutTest` and `ThemeLiveUpdateTest`.
+
+Build-verified for this cut: APK 2,815,699 bytes, `versionCode=23`, `versionName=2.2.0`,
+sha256 `5cc42bcc0c20420de3432d3df3da0599ae2d4ab057717131cf96ed4f08bb7273`, signed with `CN=DNS Console, O=Onlyicing1`. In the packaged APK
+`aapt2 dump badging` reports `application-label:'Pinglens'`, and the resource table contains
+`mipmap/ic_launcher`, `drawable/ic_launcher_foreground`, `drawable/ic_launcher_monochrome`,
+`drawable/ic_splash_mark`, `drawable/bg_splash`, `drawable/ic_brand_mark`, plus the
+`windowSplashScreenAnimatedIcon`/`windowBackground` attributes pointing at them;
+`classes.dex` contains `BufferbloatTest`, `BufferbloatAnalyzer` and `LoadGenerator`.
+
+**Measured cost of the new feature** (loopback run, `BufferbloatLiveTest`): 6042 ms for the
+full idle+download+upload+combined sequence, 6,029,312 bytes downloaded and 3,014,656 bytes
+uploaded for the 1 s-per-phase test budget, 48 probes (11+12+12+13) and `down A · up A`
+grades; wall clock matches the configured budget plus the 120 ms warm-up and 400 ms settle per
+phase. With defaults (6 s phases, 25 MB/10 MB budgets) a run is ~21 s and at most ~83 MB of
+traffic. When the feature is not running it costs nothing: no threads, no sockets, no timers
+are started until START is pressed.
+
+### 9.6 Not verified (this cut)
+
+- The bufferbloat test has **not** been run against a real ISP link or router: only loopback
+  HTTP/TCP servers here. Grade thresholds and advice are therefore calibrated from the
+  standard bands, not from a measured household connection.
+- VPN/Direct loaded-latency comparison is implemented through path-labelled history; no real
+  VPN was available to produce both entries.
+- The launcher icon was reviewed as rendered PNGs, not on a home screen; adaptive masking and
+  themed-icon tinting are the launcher's behaviour, not something this repo can display.
+- The model browser's live OpenRouter fetch still cannot run here (no key, no browser); its
+  parsing, error and filtering paths are covered by tests.
+
+---
+
 ## 8. v2.2.0 — live customization, faster benchmarks, real network paths, MTU
 
 This section covers the 2.2.0 pass only; sections 1–7 still describe the 2.0/2.1

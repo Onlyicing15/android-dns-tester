@@ -116,7 +116,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="DNS Console"
+                android:text="Pinglens"
                 android:textColor="@color/text_faint"
                 android:textSize="8.5sp" />
         </LinearLayout>

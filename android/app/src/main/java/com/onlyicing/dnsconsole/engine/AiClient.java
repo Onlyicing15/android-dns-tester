@@ -57,7 +57,7 @@ public final class AiClient {
                     connection.setRequestProperty("Content-Type", "application/json");
                     connection.setRequestProperty("Authorization", "Bearer " + apiKey);
                     connection.setRequestProperty("HTTP-Referer", "https://github.com/Onlyicing1/Dns");
-                    connection.setRequestProperty("X-Title", "DNS Console");
+                    connection.setRequestProperty("X-Title", "Pinglens");
                     try (OutputStream out = connection.getOutputStream()) {
                         out.write(payload);
                     }

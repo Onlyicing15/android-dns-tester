@@ -1,6 +1,7 @@
-# Dns
+# Pinglens
 
-Async DNS tester / network telemetry tool (Termux & Linux friendly).
+Latency, DNS and network-stability diagnostics for gamers — Android app plus the
+Termux/Linux console tool it grew out of.
 
 ## Files
 
@@ -72,6 +73,18 @@ the recorded network context (interface, VPN flag, path) into one comparison vie
 with per-path resolver ranking, a run timeline and warnings derived from the
 measurements. The whole comparison can be copied or exported.
 
+### Loaded latency (bufferbloat)
+
+**NET → BUFFERBLOAT TEST** measures the latency your connection develops *under load*:
+idle, during a real download, during a real upload, and with both at once. It runs a TCP
+handshake probe every 250 ms while generating real HTTP traffic over the same VPN/Direct
+path, then reports the added latency, jitter, loss and an A–F grade per phase, names the
+likely cause (download-side, upload-side or both) and gives shaping/SQM advice — while
+stating plainly that the app cannot change router settings. Traffic is bounded by an
+explicit byte budget and duration (25 MB down / 10 MB up by default, configurable), warned
+about before START, and released immediately on cancel or dialog close. Results are kept
+in history and compared across paths in the NET report.
+
 ### Customization
 
 Theme, palette and density changes apply instantly without recreating the
@@ -95,7 +108,7 @@ of the page scrolling; landscape/tablet layouts use extra columns.
 
 ```bash
 cd android
-./gradlew :app:testDebugUnitTest    # 98 JVM tests (engine, network, theme, layout)
+./gradlew :app:testDebugUnitTest    # 122 JVM tests (engine, network, theme, layout, bufferbloat)
 ./gradlew :app:assembleRelease      # signed APK, needs JDK 17 + Android SDK 34
 ```
 

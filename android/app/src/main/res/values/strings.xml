@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">DNS Console</string>
+    <!--
+      Product name: Pinglens.
+      The app measures DNS resolution, latency, jitter, loss, MTU and loaded latency; it is
+      a measurement tool, not a VPN. "Ping" is the gaming word for latency, "lens" is the
+      diagnostic/inspection half. Alternatives considered: Netrace, Hopscout, Latenscope,
+      Netpulse, Pingpoint (see REPORT.md §9.1 for the rationale).
+    -->
+    <string name="app_name">Pinglens</string>
+    <string name="app_tagline">Network precision, measured</string>
 </resources>

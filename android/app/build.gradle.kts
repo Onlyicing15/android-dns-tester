@@ -18,7 +18,7 @@ android {
         applicationId = "com.onlyicing.dnsconsole"
         minSdk = 24
         targetSdk = 34
-        versionCode = (System.getenv("VERSION_CODE") ?: "22").toInt()
+        versionCode = (System.getenv("VERSION_CODE") ?: "23").toInt()
         versionName = (System.getenv("VERSION_NAME") ?: "2.2.0")
     }
 

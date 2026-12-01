@@ -33,13 +33,19 @@ public final class ModelCatalog {
 
         public Model(String id, String name, String provider, int contextLength,
                      double promptPerMillion, double completionPerMillion) {
-            this.id = id;
-            this.name = name;
-            this.provider = provider;
-            this.contextLength = contextLength;
-            this.promptPerMillion = promptPerMillion;
-            this.completionPerMillion = completionPerMillion;
-            this.free = promptPerMillion == 0 && completionPerMillion == 0;
+            // Malformed provider payloads (explicit JSON null, NaN prices) must not reach the
+            // list as null strings or NaN costs: the browser sorts and renders every field.
+            this.id = id == null ? "" : id;
+            this.name = this.id.isEmpty() && name == null ? "" : (name == null ? this.id : name);
+            this.provider = provider == null ? "" : provider;
+            this.contextLength = Math.max(0, contextLength);
+            double prompt = Double.isFinite(promptPerMillion) && promptPerMillion > 0
+                    ? promptPerMillion : 0;
+            double completion = Double.isFinite(completionPerMillion) && completionPerMillion > 0
+                    ? completionPerMillion : 0;
+            this.promptPerMillion = prompt;
+            this.completionPerMillion = completion;
+            this.free = prompt == 0 && completion == 0;
         }
 
         public String providerLabel() {
@@ -99,7 +105,7 @@ public final class ModelCatalog {
                     connection.setConnectTimeout(10000);
                     connection.setReadTimeout(20000);
                     connection.setRequestProperty("Accept", "application/json");
-                    connection.setRequestProperty("X-Title", "DNS Console");
+                    connection.setRequestProperty("X-Title", "Pinglens");
                     if (apiKey != null && !apiKey.trim().isEmpty()) {
                         connection.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
                     }
@@ -159,7 +165,7 @@ public final class ModelCatalog {
                     connection.setDoOutput(true);
                     connection.setRequestProperty("Content-Type", "application/json");
                     connection.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
-                    connection.setRequestProperty("X-Title", "DNS Console");
+                    connection.setRequestProperty("X-Title", "Pinglens");
                     try (OutputStream out = connection.getOutputStream()) {
                         out.write(body.toString().getBytes(StandardCharsets.UTF_8));
                     }
@@ -199,7 +205,8 @@ public final class ModelCatalog {
                 String id = item.optString("id", "").trim();
                 if (id.isEmpty()) continue;
                 String name = item.optString("name", "").trim();
-                if (name.isEmpty()) name = id;
+                // org.json returns the literal "null" for a JSON null; that is not a name.
+                if (name.isEmpty() || "null".equalsIgnoreCase(name)) name = id;
                 String provider = id.indexOf('/') > 0 ? id.substring(0, id.indexOf('/')) : "";
                 int context = item.optInt("context_length", 0);
                 JSONObject pricing = item.optJSONObject("pricing");
@@ -224,10 +231,12 @@ public final class ModelCatalog {
     }
 
     private static double price(Object value) {
-        if (value == null) return 0;
+        if (value == null || value == JSONObject.NULL) return 0;
         try {
             double perToken = Double.parseDouble(String.valueOf(value).trim());
-            if (perToken < 0) return 0;
+            // "NaN"/"Infinity" parse successfully but would poison the labels and the
+            // free/paid split, so they are treated as unknown (free, like a missing price).
+            if (!Double.isFinite(perToken) || perToken < 0) return 0;
             return perToken * 1_000_000.0;
         } catch (Exception e) {
             return 0;

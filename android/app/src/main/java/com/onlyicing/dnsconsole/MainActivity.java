@@ -47,7 +47,10 @@ import com.onlyicing.dnsconsole.engine.ResultRow;
 import com.onlyicing.dnsconsole.engine.RunSummary;
 import com.onlyicing.dnsconsole.engine.TargetService;
 import com.onlyicing.dnsconsole.engine.UnitResult;
+import com.onlyicing.dnsconsole.engine.BufferbloatAnalyzer;
+import com.onlyicing.dnsconsole.engine.BufferbloatConfig;
 import com.onlyicing.dnsconsole.ui.Anim;
+import com.onlyicing.dnsconsole.ui.BufferbloatDialog;
 import com.onlyicing.dnsconsole.ui.DnsManagerDialog;
 import com.onlyicing.dnsconsole.ui.HistoryStore;
 import com.onlyicing.dnsconsole.ui.ModelBrowserDialog;
@@ -94,6 +97,9 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private UiSettings ui;
     private ResolverStore resolverStore;
     private HistoryStore history;
+    private BufferbloatDialog bloatDialog;
+    private PathRoute bloatRoute;
+    private BufferbloatAnalyzer.Result lastBufferbloat;
     private DnsManagerDialog dnsManager;
     private SettingsDialog settingsDialog;
     private NetworkReportDialog networkReport;
@@ -182,6 +188,9 @@ public final class MainActivity extends AppCompatActivity implements RunControll
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Leave the branded starting theme as soon as the activity exists (see
+        // Theme.Pinglens.Start); everything below paints the console workspace.
+        setTheme(R.style.Theme_DnsConsole);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -215,7 +224,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         TextView version = findViewById(R.id.rail_version);
         version.setText("v" + BuildConfig.VERSION_NAME);
         TextView infoVersion = findViewById(R.id.info_version);
-        infoVersion.setText("DNS Console " + BuildConfig.VERSION_NAME
+        infoVersion.setText(getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME
+                + "\n" + getString(R.string.app_tagline)
                 + "\nNative Android build — no WebView, no Python runtime.\n"
                 + "DNS engine measures one A query per sample; see the notes above.");
 
@@ -594,7 +604,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         findViewById(R.id.log_copy).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                copy("DNS Console log", LogBus.dump());
+                copy(getString(R.string.app_name) + " log", LogBus.dump());
             }
         });
         findViewById(R.id.log_clear).setOnClickListener(new View.OnClickListener() {
@@ -900,6 +910,11 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             }
 
             @Override
+            public void onRunBufferbloat() {
+                openBufferbloat();
+            }
+
+            @Override
             public void onCopy(String label, String text) {
                 copy(label, text);
             }
@@ -923,6 +938,67 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         String context = summary == null ? "" : summary.pathLabel;
         networkReport.update(lastFacts, comparison, vpnMtu, directMtu, vpnPathState, directPathState,
                 runs, context);
+        networkReport.setBufferbloat(lastBufferbloat, history.bufferbloat());
+    }
+
+    /**
+     * Opens the loaded-latency test on the selected path. The path is bound for real
+     * (verified with a TCP handshake before any traffic is generated) and released when the
+     * measurement finishes.
+     */
+    private void openBufferbloat() {
+        final NetworkPath requested = NetworkPath.fromId(ui.networkPath());
+        final List<TargetService> chosen = targetAdapter.selected();
+        final String host = chosen.isEmpty() || chosen.get(0).hosts.isEmpty()
+                ? "www.cloudflare.com" : chosen.get(0).primaryHost();
+        final int port = chosen.isEmpty() ? 443 : chosen.get(0).port;
+        toast("Binding " + requested.id + " for the loaded-latency test…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                NetworkFacts facts = NetworkScanner.scan(MainActivity.this);
+                final NetworkPath resolved = requested;
+                final PathRoute route = PathRoute.bind(MainActivity.this, facts, resolved, host,
+                        port, 1500);
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!route.usable()) {
+                            toast(resolved.id + " unavailable · " + route.detail);
+                            LogBus.log("WARN", "bufferbloat: " + resolved.id
+                                    + " unavailable · " + route.detail);
+                            route.release();
+                            return;
+                        }
+                        if (bloatRoute != null) bloatRoute.release();
+                        bloatRoute = route;
+                        BufferbloatConfig config = BufferbloatConfig.defaults(host, port, route);
+                        bloatDialog = new BufferbloatDialog(MainActivity.this, ui, config,
+                                new BufferbloatDialog.Listener() {
+                                    @Override
+                                    public void onCopy(String label, String text) {
+                                        copy(label, text);
+                                    }
+
+                                    @Override
+                                    public void onFinished(BufferbloatAnalyzer.Result result) {
+                                        lastBufferbloat = result;
+                                        history.addBufferbloat(result);
+                                        LogBus.log("INFO", "bufferbloat " + resolved.id + " · "
+                                                + result.summaryLine());
+                                        updateNetworkReportData();
+                                        if (bloatRoute != null) {
+                                            bloatRoute.release();
+                                            bloatRoute = null;
+                                        }
+                                    }
+                                });
+                        bloatDialog.show();
+                        ThemeApplier.applyAppearance(bloatDialog.getWindow().getDecorView(), ui);
+                    }
+                });
+            }
+        }, "bufferbloat-bind").start();
     }
 
     /**
@@ -1101,7 +1177,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                         .append(row.rank).append('\n');
             }
         }
-        copy("DNS Console results CSV", sb.toString());
+        copy(getString(R.string.app_name) + " results CSV", sb.toString());
     }
 
     private static String num(double value) {
@@ -1136,7 +1212,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 .setItems(labels, new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface dialog, int which) {
-                        copy("DNS Console run", describeRun(entries.get(which)));
+                        copy(getString(R.string.app_name) + " run", describeRun(entries.get(which)));
                     }
                 })
                 .setNegativeButton("Close", null)
@@ -1145,7 +1221,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
 
     private String describeRun(HistoryStore.Entry entry) {
         StringBuilder sb = new StringBuilder();
-        sb.append("DNS Console run · ").append(entry.when()).append('\n')
+        sb.append(getString(R.string.app_name)).append(" run · ").append(entry.when()).append('\n')
                 .append(entry.transport).append(" · ").append(entry.samples)
                 .append(" samples · target ").append(entry.targetName).append('\n');
         if (entry.cancelled) sb.append("cancelled before completion\n");

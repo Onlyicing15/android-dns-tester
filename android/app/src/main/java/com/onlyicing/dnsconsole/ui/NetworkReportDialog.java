@@ -13,6 +13,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.onlyicing.dnsconsole.R;
+import com.onlyicing.dnsconsole.engine.BufferbloatAnalyzer;
 import com.onlyicing.dnsconsole.engine.ComparisonReport;
 import com.onlyicing.dnsconsole.engine.MtuDiagnostics;
 import com.onlyicing.dnsconsole.engine.NetworkAdvisor;
@@ -39,6 +40,9 @@ public final class NetworkReportDialog extends Dialog {
         default void onRunCompare() {
         }
 
+        default void onRunBufferbloat() {
+        }
+
         default void onCopy(String label, String text) {
         }
     }
@@ -57,6 +61,8 @@ public final class NetworkReportDialog extends Dialog {
     private String directState = "";
     private final List<RunSummary> runs = new ArrayList<>();
     private String networkSummary = "";
+    private BufferbloatAnalyzer.Result lastBloat;
+    private final List<HistoryStore.BloatEntry> bloatHistory = new ArrayList<>();
 
     public NetworkReportDialog(Context context, UiSettings settings, Listener listener) {
         super(context);
@@ -79,6 +85,15 @@ public final class NetworkReportDialog extends Dialog {
         this.runs.clear();
         if (runs != null) this.runs.addAll(runs);
         this.networkSummary = networkSummary == null ? "" : networkSummary;
+        if (isShowing()) rebuild();
+    }
+
+    /** Loaded-latency result and its history, shown next to the DNS/TCP comparison. */
+    public void setBufferbloat(BufferbloatAnalyzer.Result last,
+                              List<HistoryStore.BloatEntry> history) {
+        this.lastBloat = last;
+        bloatHistory.clear();
+        if (history != null) bloatHistory.addAll(history);
         if (isShowing()) rebuild();
     }
 
@@ -125,6 +140,8 @@ public final class NetworkReportDialog extends Dialog {
         content.addView(mtuBlock("DIRECT", directMtu, NetworkPath.DIRECT, p));
         content.addView(Widgets.text(getContext(), MtuDiagnostics.overheadNote(vpnMtu, directMtu),
                 9f, p.textDim));
+        content.addView(section("Loaded latency (bufferbloat)", p));
+        content.addView(bufferbloatBlock(p));
         content.addView(section("VPN vs Direct", p));
         content.addView(comparisonBlock(p));
         content.addView(section("Resolver ranking per path", p));
@@ -257,6 +274,64 @@ public final class NetworkReportDialog extends Dialog {
         return column;
     }
 
+    private View bufferbloatBlock(UiSettings.Palette p) {
+        LinearLayout column = Widgets.column(getContext());
+        if (lastBloat == null) {
+            column.addView(Widgets.text(getContext(), "No loaded-latency run yet. The test"
+                    + " generates real download/upload traffic for a few seconds and measures"
+                    + " the latency increase.", 9f, p.textDim));
+        } else {
+            column.addView(Widgets.text(getContext(), lastBloat.summaryLine(), 9.5f,
+                    lastBloat.hasMeasurement() ? p.text : p.warn));
+            column.addView(Widgets.text(getContext(), "Grades " + lastBloat.grade()
+                    + " · primary: " + lastBloat.primaryText(), 8.5f, p.textDim));
+            column.addView(Widgets.text(getContext(), "Confidence: "
+                    + lastBloat.confidenceText(), 8f, p.textFaint));
+        }
+        HistoryStore.BloatEntry vpn = latestFor("VPN");
+        HistoryStore.BloatEntry direct = latestFor("DIRECT");
+        if (vpn != null && direct != null) {
+            column.addView(Widgets.text(getContext(), "VPN vs Direct loaded latency: "
+                    + "VPN +" + fmt(vpn.increase(vpn.download)) + "/+"
+                    + fmt(vpn.increase(vpn.upload)) + " ms vs Direct +"
+                    + fmt(direct.increase(direct.download)) + "/+"
+                    + fmt(direct.increase(direct.upload)) + " ms (down/up) — "
+                    + (vpn.increase(vpn.download) > direct.increase(direct.download) + 15
+                    ? "the VPN adds queueing" : "no clear loaded-latency penalty from the VPN"),
+                    8.5f, p.text));
+        }
+        if (!bloatHistory.isEmpty()) {
+            column.addView(Widgets.text(getContext(), "History (path · added down / up)",
+                    8.5f, p.textFaint));
+            for (int i = 0; i < Math.min(4, bloatHistory.size()); i++) {
+                HistoryStore.BloatEntry entry = bloatHistory.get(i);
+                column.addView(Widgets.text(getContext(), "  " + entry.when() + " · "
+                        + (entry.path.isEmpty() ? "default" : entry.path) + " · +"
+                        + fmt(entry.increase(entry.download)) + " / +"
+                        + fmt(entry.increase(entry.upload)) + " ms", 8.5f, p.textDim));
+            }
+        }
+        TextView run = Widgets.action(getContext(), "BUFFERBLOAT TEST", p.onAccent);
+        run.setBackgroundResource(R.drawable.bg_button_primary);
+        run.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                listener.onRunBufferbloat();
+            }
+        });
+        column.addView(run);
+        return column;
+    }
+
+    /** Latest loaded-latency run recorded on a path prefix (VPN / DIRECT). */
+    private HistoryStore.BloatEntry latestFor(String pathPrefix) {
+        for (HistoryStore.BloatEntry entry : bloatHistory) {
+            if (entry.path != null && entry.path.toUpperCase(Locale.ROOT)
+                    .startsWith(pathPrefix)) return entry;
+        }
+        return null;
+    }
+
     private View comparisonBlock(UiSettings.Palette p) {
         LinearLayout column = Widgets.column(getContext());
         column.addView(Widgets.text(getContext(), comparison == null
@@ -341,7 +416,7 @@ public final class NetworkReportDialog extends Dialog {
         csv.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                listener.onCopy("DNS Console comparison",
+                listener.onCopy("Pinglens comparison",
                         comparison == null ? reportText() : comparison.csv() + "\n" + reportText());
             }
         });
@@ -353,7 +428,7 @@ public final class NetworkReportDialog extends Dialog {
         copyReport.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                listener.onCopy("DNS Console network diagnostics", reportText());
+                listener.onCopy("Pinglens network diagnostics", reportText());
             }
         });
         row.addView(copyReport, params);
@@ -363,7 +438,7 @@ public final class NetworkReportDialog extends Dialog {
     /** Plain-text diagnostics, including the limitations of each method. */
     public String reportText() {
         StringBuilder sb = new StringBuilder();
-        sb.append("DNS Console network diagnostics\n");
+        sb.append("Pinglens network diagnostics\n");
         sb.append("Networks: ").append(facts.summary()).append('\n');
         if (!networkSummary.isEmpty()) sb.append("Run context: ").append(networkSummary).append('\n');
         for (NetworkAdvisor.Finding finding : findings()) {

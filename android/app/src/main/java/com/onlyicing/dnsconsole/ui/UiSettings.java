@@ -42,11 +42,12 @@ public final class UiSettings {
     public static final String[] SCALE_CATEGORIES = {SCALE_BODY, SCALE_HEADING, SCALE_METRIC, SCALE_LOG};
 
     public static final float FONT_SCALE_MIN = 0.75f;
-    public static final float FONT_SCALE_MAX = 2.00f;
+    /** 3.0x: the accessibility setting on a phone tops out near 2.0, so this goes further. */
+    public static final float FONT_SCALE_MAX = 3.00f;
     public static final float CATEGORY_SCALE_MIN = 0.80f;
-    public static final float CATEGORY_SCALE_MAX = 1.50f;
+    public static final float CATEGORY_SCALE_MAX = 2.00f;
     /** Hard ceiling so no combination can request an absurd size. */
-    public static final float EFFECTIVE_SCALE_MAX = 2.40f;
+    public static final float EFFECTIVE_SCALE_MAX = 3.60f;
 
     /**
      * Real families available on Android, in addition to any imported font. Ids are stable

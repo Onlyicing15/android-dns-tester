@@ -101,8 +101,9 @@ public final class SettingsDialog extends Dialog {
         content.addView(sectionHeader("Font", p));
         content.addView(fontControls(p));
         content.addView(sectionHeader("Text size", p));
+        // 0.75x–3.00x in 0.1 steps: past the accessibility slider's own maximum.
         content.addView(scaleControl("All text", null, UiSettings.FONT_SCALE_MIN,
-                UiSettings.FONT_SCALE_MAX, settings.fontScale(), 0.05f, p));
+                UiSettings.FONT_SCALE_MAX, settings.fontScale(), 0.1f, p));
         content.addView(categoryControl(UiSettings.SCALE_BODY, "Body text", p));
         content.addView(categoryControl(UiSettings.SCALE_HEADING, "Headings & nav", p));
         content.addView(categoryControl(UiSettings.SCALE_METRIC, "Numbers & metrics", p));

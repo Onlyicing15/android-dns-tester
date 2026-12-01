@@ -17,4 +17,7 @@
     <color name="err">#FF6B6B</color>
     <color name="input">#0B1219</color>
     <color name="row_alt">#0F151D</color>
+    <!-- Pinglens brand: console navy surface + mint measurement accent. -->
+    <color name="brand_bg">#0B1220</color>
+    <color name="brand_accent">#37E0B0</color>
 </resources>
