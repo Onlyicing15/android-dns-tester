@@ -1,7 +1,7 @@
-name: Upload 2.2.0 APK
+name: Upload 2.3.0 APK
 on:
   push:
-    branches: [release-asset-2.2.0b]
+    branches: [release-asset-2.3.0]
 permissions:
   contents: write
 jobs:
@@ -9,7 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Replace the release APK with this build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload v2.2.0 publish/dns-console-2.2.0.apk --clobber
+      - name: Publish the verified 2.3.0 APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.3.0
+          name: Pinglens 2.3.0
+          body_path: publish/RELEASE_NOTES_v2.3.0.md
+          files: publish/dns-console-2.3.0.apk
