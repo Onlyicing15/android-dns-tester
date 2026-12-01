@@ -1,0 +1,15 @@
+name: Upload 2.2.0 APK
+on:
+  push:
+    branches: [release-asset-2.2.0b]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replace the release APK with this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v2.2.0 publish/dns-console-2.2.0.apk --clobber
