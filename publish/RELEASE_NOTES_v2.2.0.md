@@ -1,5 +1,7 @@
-## DNS Console 2.2.0 — Android DNS Tester
+## Pinglens 2.2.0 — Android DNS, latency and loaded-latency diagnostics
 
+Formerly **DNS Console**: the native Android measurement app (no WebView, no embedded Python),
+renamed because it is a network instrument rather than a DNS-only console.
 The native Android DNS benchmark (no WebView, no embedded Python). 2.2.0 makes
 customization instant, makes benchmarks roughly 2.5× faster, and adds real
 VPN/Direct network paths, MTU diagnostics and a network comparison report.
