@@ -7,7 +7,6 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.onlyicing.dnsconsole.R;
@@ -15,8 +14,16 @@ import com.onlyicing.dnsconsole.engine.ResultRow;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
+/**
+ * One compact row per resolver: rank, name and address, country with its confidence, the
+ * profile score, and a metric strip (DNS median, P95, jitter, loss, TCP handshake,
+ * samples). Everything that does not fit stays in the detail dialog, which the row still
+ * opens on tap.
+ *
+ * <p>The strip wraps instead of clipping, so the same row stays readable at large text
+ * scales and on narrow screens; unavailable metrics are em dashes, not zeros.</p>
+ */
 public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Holder> {
 
     public interface OnRowClick {
@@ -64,36 +71,30 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
     public void onBindViewHolder(@NonNull final Holder holder, int position) {
         final Row row = rows.get(position);
         ResultRow data = row.data;
-        holder.rank.setText(data.rank > 0 ? "#" + data.rank : "—");
-        holder.name.setText(data.resolver.name);
-        String sub = data.resolver.address;
-        if (data.resolver.hasCountry()) {
-            sub = sub + "  ·  " + data.resolver.countryCode
-                    + (data.resolver.countryConfidence == null
-                    || data.resolver.countryConfidence.isEmpty() ? ""
-                    : " " + data.resolver.countryConfidence);
-        }
-        if (data.verifiedHosts < data.hostCount) {
-            sub = sub + "  · no answer";
-            holder.name.setPaintFlags(holder.name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
-        } else {
-            holder.name.setPaintFlags(holder.name.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
-        }
-        holder.ip.setText(sub);
+        UiSettings.Palette palette = settings == null ? UiSettings.GRAPHITE : settings.palette();
 
-        holder.dns.setText(row.data.samples.isEmpty() ? "—" : ms(data.median));
-        holder.jitter.setText(row.data.samples.isEmpty() ? "—" : ms(data.jitter));
-        int failed = (int) Math.round(100.0 - data.successRate * 100.0);
-        holder.loss.setText(failed + "%");
-        holder.loss.setTextColor(ContextCompat.getColor(holder.itemView.getContext(),
-                failed == 0 ? R.color.ok : failed < 50 ? R.color.warn : R.color.err));
-        if (row.edgeMedian > 0 && !data.samples.isEmpty()) {
-            holder.total.setText(ms(data.median + row.edgeMedian));
+        holder.rank.setText(data.rank > 0 ? "#" + data.rank : ResultLine.ABSENT);
+        holder.rank.setTextColor(palette.accent);
+        holder.name.setText(data.resolver.name);
+        boolean answered = data.hostCount == 0 || data.verifiedHosts >= data.hostCount;
+        if (answered) {
+            holder.name.setPaintFlags(holder.name.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
         } else {
-            holder.total.setText("—");
+            holder.name.setPaintFlags(holder.name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         }
-        holder.name.setTextColor(ContextCompat.getColor(holder.itemView.getContext(),
-                data.rank == 1 ? R.color.accent : R.color.text));
+        holder.name.setTextColor(data.rank == 1 ? palette.accent : palette.text);
+        holder.ip.setText(data.resolver.address);
+        holder.ip.setTextColor(palette.textFaint);
+
+        holder.country.setText(ResultLine.country(data.resolver));
+        holder.country.setTextColor(data.resolver.hasCountry() ? palette.textDim : palette.textFaint);
+
+        holder.score.setText(ResultLine.score(data));
+        holder.score.setTextColor(data.eligible ? palette.textDim : palette.textFaint);
+
+        holder.metrics.setText(ResultLine.metrics(data, palette));
+        holder.metrics.setTextColor(palette.textDim);
+
         holder.itemView.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -101,10 +102,6 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
             }
         });
         if (settings != null) ThemeApplier.applyAppearance(holder.itemView, settings);
-    }
-
-    private static String ms(double value) {
-        return String.format(Locale.US, "%.1f", value);
     }
 
     @Override
@@ -116,20 +113,18 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
         final TextView rank;
         final TextView name;
         final TextView ip;
-        final TextView dns;
-        final TextView jitter;
-        final TextView loss;
-        final TextView total;
+        final TextView country;
+        final TextView score;
+        final TextView metrics;
 
         Holder(View view) {
             super(view);
             rank = view.findViewById(R.id.result_rank);
             name = view.findViewById(R.id.result_name);
             ip = view.findViewById(R.id.result_ip);
-            dns = view.findViewById(R.id.result_dns);
-            jitter = view.findViewById(R.id.result_jitter);
-            loss = view.findViewById(R.id.result_loss);
-            total = view.findViewById(R.id.result_total);
+            country = view.findViewById(R.id.result_country_label);
+            score = view.findViewById(R.id.result_score);
+            metrics = view.findViewById(R.id.result_metrics);
         }
     }
 }

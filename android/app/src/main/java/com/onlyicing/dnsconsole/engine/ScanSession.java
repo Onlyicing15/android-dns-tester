@@ -40,6 +40,8 @@ public final class ScanSession {
 
     /** Country detection during a scan is limited so it cannot outlast the scan itself. */
     public static final int COUNTRY_LOOKUP_LIMIT = 48;
+    /** How long a finished scan waits for country lookups that are already running. */
+    private static final long COUNTRY_DRAIN_MS = 8000;
 
     public interface Listener {
         void onLog(String level, String message);
@@ -354,14 +356,22 @@ public final class ScanSession {
             }
         };
         pool = Executors.newFixedThreadPool(probeConfig.workers, factory);
-        detectorPool = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        // Two country threads: detection never shares the probe pool, and two resolvers can
+        // be geo-located at once so a slow provider cannot starve the whole country column.
+        detectorPool = Executors.newFixedThreadPool(2, new ThreadFactory() {
+            private int next;
+
             @Override
             public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "dns-country");
+                Thread t = new Thread(r, "dns-country-" + (++next));
                 t.setDaemon(true);
                 return t;
             }
         });
+        if (detector != null) detector.reset();
+        if (!spec.detectCountries) {
+            log("INFO", "country detection is off for this scan (the toggle in the discovery dialog)");
+        }
         Thread coordinator = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -442,12 +452,23 @@ public final class ScanSession {
             ExecutorService d = detectorPool;
             if (d != null) {
                 d.shutdown();
+                boolean drained = false;
                 try {
-                    d.awaitTermination(2500, TimeUnit.MILLISECONDS);
+                    drained = d.awaitTermination(COUNTRY_DRAIN_MS, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
-                d.shutdownNow();
+                if (!drained) {
+                    // Detections still queued are abandoned, but everything already recorded in
+                    // the directory and on the resolver stays: a stop never loses finished work.
+                    d.shutdownNow();
+                    if (detector != null) detector.cancel();
+                    log("WARN", "country detection stopped with lookups still pending · "
+                            + directorySize() + " verdicts kept");
+                } else {
+                    log("DEBUG", "country detection finished · " + directorySize()
+                            + " verdicts recorded");
+                }
             }
             ExecutorService p = pool;
             if (p != null) p.shutdownNow();
@@ -589,37 +610,57 @@ public final class ScanSession {
         return answered;
     }
 
+    /**
+     * Queues a country lookup for a resolver that actually answered. Dead candidates are
+     * skipped on purpose: there is no country to find for an address that never replied,
+     * and those lookups used to consume the whole detection budget.
+     */
     private void scheduleCountryDetection(final Entry entry) {
         if (!spec.detectCountries || detector == null) return;
+        if (entry.stage == Stage.SKIPPED || entry.sampleCount() == 0) return;
         final ExecutorService d = detectorPool;
         if (d == null || d.isShutdown()) return;
+        int scheduled;
         synchronized (lock) {
-            int scheduled = 0;
+            scheduled = 0;
             for (Entry e : entries.values()) if (e.countryScheduled) scheduled++;
             if (entry.countryScheduled || scheduled >= COUNTRY_LOOKUP_LIMIT) return;
             if (entry.country != null && entry.country.known()) return;
             entry.countryScheduled = true;
         }
-        d.submit(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    if (control.isCancelled()) return;
-                    CountryVerdict verdict = detector.detect(entry.resolver);
-                    directory.put(verdict);
-                    synchronized (lock) {
-                        entry.country = verdict;
-                        entry.resolver.applyCountry(verdict.countryCode, verdict.countryName,
-                                verdict.confidence.label());
+        if (scheduled == COUNTRY_LOOKUP_LIMIT - 1) {
+            log("INFO", "country detection capped at " + COUNTRY_LOOKUP_LIMIT
+                    + " resolvers for this scan");
+        }
+        try {
+            d.submit(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (control.isCancelled()) return;
+                        CountryVerdict verdict = detector.detect(entry.resolver);
+                        directory.put(verdict);
+                        synchronized (lock) {
+                            entry.country = verdict;
+                            entry.resolver.applyCountry(verdict.countryCode, verdict.countryName,
+                                    verdict.confidence.label());
+                        }
+                        Listener l = listener;
+                        if (l != null) l.onCountry(entry.resolver, verdict);
+                        emitRow(entry, entry.stage, entry.note);
+                    } catch (RuntimeException e) {
+                        log("WARN", "country detection failed for " + entry.resolver.address
+                                + ": " + e);
                     }
-                    Listener l = listener;
-                    if (l != null) l.onCountry(entry.resolver, verdict);
-                    emitRow(entry, entry.stage, entry.note);
-                } catch (RuntimeException e) {
-                    log("WARN", "country detection failed for " + entry.resolver.address + ": " + e);
                 }
-            }
-        });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // The scan finished between scheduling and submitting: nothing to record.
+        }
+    }
+
+    private int directorySize() {
+        return directory == null ? 0 : directory.size();
     }
 
     private void awaitAll(List<Future<?>> futures) {

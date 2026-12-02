@@ -25,6 +25,8 @@ import com.onlyicing.dnsconsole.R;
 import com.onlyicing.dnsconsole.engine.BenchmarkConfig;
 import com.onlyicing.dnsconsole.engine.CountryCatalog;
 import com.onlyicing.dnsconsole.engine.CountryDetector;
+import com.onlyicing.dnsconsole.engine.HttpGeoSource;
+import com.onlyicing.dnsconsole.engine.LogBus;
 import com.onlyicing.dnsconsole.engine.CountryDirectory;
 import com.onlyicing.dnsconsole.engine.CountryVerdict;
 import com.onlyicing.dnsconsole.engine.DiscoveryPlanner;
@@ -100,6 +102,7 @@ public final class DiscoveryDialog extends Dialog {
 
     private ScanSession session;
     private ScanSession.Outcome lastOutcome;
+    private CountryDetector detectDetector;
     private Thread detectThread;
     private volatile boolean detecting;
     private volatile boolean closed;
@@ -657,6 +660,9 @@ public final class DiscoveryDialog extends Dialog {
         session.start(spec, target, probeConfig, new ScanSession.Listener() {
             @Override
             public void onLog(String level, String message) {
+                // Discovery events belong in the Log panel as well: without this the scan
+                // looked silent even when country detection was running.
+                if (message != null && !message.isEmpty()) LogBus.log(level, "discovery · " + message);
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -755,6 +761,7 @@ public final class DiscoveryDialog extends Dialog {
             status.setText("stopping…");
         }
         detecting = false;
+        if (detectDetector != null) detectDetector.cancel();
         Thread thread = detectThread;
         if (thread != null) thread.interrupt();
     }
@@ -782,18 +789,32 @@ public final class DiscoveryDialog extends Dialog {
         detecting = true;
         detectButton.setEnabled(false);
         status.setText("detecting countries for " + candidates.size() + " resolvers…");
+        LogBus.log("INFO", "country detection requested · discovery dialog · "
+                + candidates.size() + " resolvers · " + CountryDetector.DEFAULT_REPEATS
+                + " repeats × " + HttpGeoSource.defaults().size() + " sources");
         detectThread = new Thread(new Runnable() {
             @Override
             public void run() {
                 CountryDetector detector = new CountryDetector();
+                detectDetector = detector;
+                detector.reset();
                 int done = 0;
+                int known = 0;
                 for (final Resolver resolver : candidates) {
-                    if (!detecting || closed) break;
-                    final CountryVerdict verdict = detector.detect(resolver);
+                    if (!detecting || closed || detector.isCancelled()) break;
+                    final CountryVerdict verdict;
+                    try {
+                        verdict = detector.detect(resolver);
+                    } catch (RuntimeException e) {
+                        LogBus.log("ERROR", "country detection failed for " + resolver.address
+                                + ": " + e);
+                        continue;
+                    }
                     store.record(verdict);
                     resolver.applyCountry(verdict.countryCode, verdict.countryName,
                             verdict.confidence.label());
                     done++;
+                    if (verdict.known()) known++;
                     final int current = done;
                     handler.post(new Runnable() {
                         @Override
@@ -801,17 +822,22 @@ public final class DiscoveryDialog extends Dialog {
                             if (closed) return;
                             adapter.update(rowFor(resolver, verdict));
                             status.setText("detected " + current + "/" + candidates.size()
-                                    + " · " + resolver.address + " → " + verdict.label());
+                                    + " · " + resolver.address + " → " + verdict.label()
+                                    + " (" + verdict.outcome() + ")");
                         }
                     });
                 }
+                detectDetector = null;
+                final int finishedKnown = known;
+                final int finishedDone = done;
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
                         if (closed) return;
                         detecting = false;
                         detectButton.setEnabled(true);
-                        status.setText("country detection finished · "
+                        status.setText("country detection finished · " + finishedKnown + "/"
+                                + finishedDone + " detected · "
                                 + store.countries().size() + " verdicts stored");
                     }
                 });

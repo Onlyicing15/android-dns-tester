@@ -719,3 +719,130 @@ profile).
   which case the app reports unknown/disagreement.
 - The discovery plan's candidate cap and the seed catalogue are code-reviewed and
   unit-tested, but not validated against a live network here.
+
+## 10. 2.3.1 — country detection root cause and the compact results table
+
+### 10.1 The proven root cause
+
+The device report said country detection produced no visible results and left no
+trace in the log. Both are explained by the wiring, not by blocked providers:
+
+1. **The benchmark never asked for a country.** `CountryDetector`,
+   `CountryDirectory` and `CountryService` were referenced only by
+   `DiscoveryDialog`, `ScanSession` and `MainActivity` (for the discovery dialog).
+   `RunController` and `BenchmarkEngine` contained no country code at all, so a
+   normal run created `ResultRow`s whose `Resolver.countryCode` stayed null. The
+   table therefore had no country to show and `CountryDirectory.groupsIn(...)` —
+   which feeds the filter dialog — only ever contained `unknown`.
+2. **Detection was scheduled for candidates that could not have a country, and
+   then killed.** `ScanSession.screen()` called `scheduleCountryDetection` for
+   every screened entry, including `SKIPPED` ones, filling a single-threaded queue
+   with up to `COUNTRY_LOOKUP_LIMIT = 48` lookups. One resolver needed nine
+   *sequential* HTTP lookups (3 sources x 3 repeats) with a 3.5 s connect and 6 s
+   read timeout each. The scan's `finally` block shut that pool down after only
+   `awaitTermination(2500 ms)` and then `shutdownNow()`, so in-flight verdicts were
+   discarded without a line in the log.
+3. **Discovery logs never reached the Log panel.** `DiscoveryDialog`'s
+   `ScanSession.Listener.onLog` wrote the message to a status label and nothing
+   else. Plan notes, scan failures and any country message stayed inside the
+   dialog, which is exactly the "no country-detection start/completion/errors in
+   the log" symptom.
+4. **The detector itself logged nothing.** No start, source answer, failure or
+   completion line existed, and every failure collapsed into an unattributed
+   "no data" string, so even a working run left no evidence.
+5. **"COUNTRY: ALL" could not be told apart from "no data".** The chip was a pure
+   filter label; it never reflected whether any row had a country.
+
+### 10.2 Changes (scoped to country detection)
+
+- `engine/GeoSource` — `GeoAnswer` carries a typed `Kind` (OK, TIMEOUT, HTTP,
+  PARSE, NO_COUNTRY, PRIVATE, CANCELLED, ERROR, SKIPPED); the old two-argument
+  factories still work.
+- `engine/HttpGeoSource` — bounded timeouts, a registry of in-flight connections
+  with `abortPending()`, private/loopback/link-local/CGNAT/multicast rejection
+  before any request, HTTP/parse/timeout classification and provider error bodies.
+- `engine/CountryDetector` — the three sources of a repeat are queried in
+  parallel on a daemon pool, every lookup is bounded, a resolver has a
+  `DEFAULT_BUDGET_MS = 15000` budget, verdicts record `truncated`, `cancel()`
+  stops the batch and closes sockets, and start / per-source / completion lines
+  are written to `LogBus` with the address, country, confidence and failure
+  reasons.
+- `engine/CountryVerdict` — attempts keep their `Kind`, plus `outcome()`
+  (detected / sources disagree / cancelled / timeout / HTTP/API failure / parsing
+  failure / no usable country result / not started), `failureDetail()`,
+  `okCount()`/`attemptedCount()` and JSON round-trip for all of it.
+- `engine/ScanSession` — detection is scheduled only for resolvers that answered,
+  the country pool has two threads, the scan drains it for up to 8 s and logs how
+  many verdicts were kept when it has to stop, and `detector.reset()` is called at
+  start so a previous cancel cannot poison a new scan.
+- `ui/CountryService` (new) — the missing benchmark/standalone driver: one bounded
+  batch on a daemon thread, cached verdicts reused, every verdict persisted in the
+  shared `CountryDirectory` and applied to the resolver, callbacks for the UI,
+  cancel support.
+- `ui/DiscoveryDialog` — discovery logs are mirrored into `LogBus`, the detect-only
+  action resets/cancels its detector, logs start and per-resolver outcome, and the
+  finish line reports detected/total.
+- `MainActivity` — starts `CountryService` with every benchmark, adds the
+  **DETECT COUNTRIES** action to the results toolbar, re-ranks and repaints on each
+  verdict, shows `<known>/<rows> known` in the country chip, and exports
+  `country_confidence` in the CSV.
+
+Detection still never shares the probe pool, so DNS latency, Pause and Stop are
+unchanged; the country work is cancelled with the scan and keeps finished results.
+
+### 10.3 Compact results table
+
+`item_result.xml` and `ResultsAdapter` were rebuilt around two blocks per row:
+
+- identity line: rank, name, address, country with confidence (`DE · high`,
+  or the explicit `unknown`), and the profile score (`S 96`, 100 = best fit);
+- metric strip: `DNS 12.4ms · P95 18.9ms · JIT 1.2ms · LOSS 0% · TCP 8.1ms · n 8`,
+  prefixed with `NO ANSWER` or `UNRANKED` when applicable.
+
+The strip is one wrapping `TextView` (max four lines) rather than six weighted
+columns, so it grows instead of clipping at large text scales and on narrow
+screens. Loss is coloured by severity, missing values are an em dash, and the
+detail dialog keeps raw samples, score components, conditions, verification and
+errors. Sorting/filtering/selection/AI/CSV still operate on the same displayed
+rows; the CSV adds `country_confidence` and otherwise keeps its columns.
+
+`ui/ResultLine` holds the formatting so it can be tested without a device and so
+"unavailable" can never render as `0`.
+
+### 10.4 Tests (2.3.1)
+
+New: `CountryDetectionReliabilityTest` (parallel sources, budget truncation,
+timeout classification, cancel, per-kind failures, disagreement, private-address
+filter, JSON round-trip, log content), `CountryServiceTest` (detects and applies,
+cache reuse without lookups, batch limit, double start, cancel, empty list),
+`ResultLineTest` (all metrics present, dashes instead of zeros, jitter/TCP
+availability, country and confidence, status, loss), `CompactRowLayoutTest`
+(320 dp at 3.6× effective text: wraps, no ellipsis, country/score/name still
+visible), `ResultsUiTest` (finished run renders the strip, unknown country is
+explicit, a detected country and the filter chip update, detect action refuses an
+empty selection), plus `ScanSessionTest` additions (dead candidates are not
+geo-located; slow country lookups survive the scan drain).
+
+Full suite: **220 tests, 0 failures** (`:app:testDebugUnitTest`, Robolectric
+sdk 33, 1 m 32 s).
+
+### 10.5 Build and signing
+
+- `:app:assembleRelease` → `publish/dns-console-2.3.1.apk`,
+  **2,881,127 bytes**,
+  sha256 `61536ded3bee9dc12a0e571c07e3fcd3e237e4a5e3ab8df445da8d62a709d749`.
+- `apksigner verify --print-certs`: OK, `CN=DNS Console, O=Onlyicing1`,
+  SHA-256 `0f0cec62f01c4f8d2c06ea4cf4717f6519502932843df2121ad5799486697394`.
+- `aapt dump badging`: `com.onlyicing.dnsconsole`, `versionCode='25'`,
+  `versionName='2.3.1'`, `sdkVersion:'24'`, `targetSdkVersion:'34'`.
+
+### 10.6 What is still only implementation + test evidence
+
+- **No device or emulator** (`/dev/kvm` absent). Real ISP/VPN geolocation, the
+  on-device country filter interaction and hardware font-scale rendering are not
+  device-verified here; they are covered by the unit, Robolectric layout and
+  activity tests above.
+- Whether the three public providers answer on a given network is outside the
+  app's control. The fix makes that visible and classified ("timeout", "HTTP/API
+  failure", "all sources unavailable") instead of silent, and it never invents a
+  country.

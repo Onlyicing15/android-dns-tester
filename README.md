@@ -42,6 +42,12 @@ device screenshot.)*
   numbers.
 - Per resolver: median, mean, p95, min/max, std dev, consecutive-sample jitter,
   spikes and failure rate.
+- **Compact results table** — one row per resolver shows the numbers you compare
+  with most: rank, name and address, country with its detection confidence, the
+  profile score, and a metric strip with DNS median, p95, jitter, loss, TCP
+  handshake and sample count. A metric that was not measured is a `—`, never a
+  zero; the full breakdown, raw samples and score contributions stay one tap
+  away in the detail dialog.
 - **Ranking profiles** — Fastest, Gaming, Most stable, Most reliable, Lowest
   jitter, Lowest p95, Best TCP, Country ranking, Balanced and Custom (six
   configurable weights). A resolver is only eligible when it returned an address
@@ -64,13 +70,28 @@ Discovery screens every selected region first, deepens the promising candidates,
 then keeps exploring the rest — cheap screening instead of probing every address
 equally, without dropping a candidate for one unlucky sample.
 
-**DETECT COUNTRIES** geo-locates resolvers without benchmarking them. Each
-lookup is repeated **three times per resolver** across HTTPS sources
-(ipwho.is, ipapi.co, rdap.org). Country, sources, answer count, consistency and
-confidence are recorded; sources that disagree are reported as disagreement and
-unavailable data as unknown. Detection also runs during a benchmark on its own
-thread, so DNS timing is never blocked by it. Detected countries drive the
-country filter, the row subtitle and the Country ranking profile.
+**DETECT COUNTRIES** in the results toolbar geo-locates the rows on screen, and
+detection also starts automatically with every benchmark and discovery scan. It
+uses its own threads — never the probe pool — so DNS timing and Pause/Stop are
+unaffected.
+
+Each resolver gets **three repeats** against three HTTPS sources (ipwho.is,
+ipapi.co, rdap.org). The sources of one repeat are queried in parallel and a
+whole resolver has a hard wall-clock budget, so detection cannot outlive the
+scan that asked for it; a stopped scan keeps every verdict that already
+completed. Private, loopback, link-local and CGNAT addresses are recognised
+before a request is made.
+
+Every verdict records each lookup, the sources that answered, their agreement
+and a confidence: high only for at least three agreeing answers from two
+independent sources, medium for a clear majority, low for disagreement, and
+unknown when nothing usable came back. Failures are classified instead of
+collapsed into one silent "unknown" — not started, timeout, HTTP/API failure,
+parsing failure, no usable country result, sources disagree, success — and
+each one is written to the Log panel with the resolver address and source, so a
+missing country can be explained. Detected countries drive the table, the
+country filter (its chip shows how many rows have a known country) and the
+Country ranking profile.
 
 ### Pause, stop and partial results
 
@@ -142,7 +163,7 @@ of the page scrolling; landscape/tablet layouts use extra columns.
 
 ```bash
 cd android
-./gradlew :app:testDebugUnitTest    # 122 JVM tests (engine, network, theme, layout, bufferbloat)
+./gradlew :app:testDebugUnitTest    # 220 JVM tests (engine, network, country, theme, layout, bufferbloat)
 ./gradlew :app:assembleRelease      # signed APK, needs JDK 17 + Android SDK 34
 ```
 

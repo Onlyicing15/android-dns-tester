@@ -2,50 +2,44 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical">
+    android:background="?android:attr/selectableItemBackground"
+    android:minHeight="44dp"
+    android:orientation="vertical"
+    android:paddingStart="8dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="7dp"
+    android:paddingBottom="4dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="40dp"
-        android:background="?android:attr/selectableItemBackground"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingEnd="6dp">
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/result_rank"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/accent"
+            android:textSize="9sp"
+            android:textStyle="bold" />
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1.65"
+            android:layout_weight="1"
             android:orientation="vertical">
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/result_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/result_rank"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:fontFamily="monospace"
-                    android:textColor="@color/accent"
-                    android:textSize="9sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/result_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:singleLine="true"
-                    android:textColor="@color/text"
-                    android:textSize="10sp" />
-            </LinearLayout>
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/result_ip"
@@ -59,52 +53,40 @@
         </LinearLayout>
 
         <TextView
-            android:id="@+id/result_dns"
-            android:layout_width="0dp"
+            android:id="@+id/result_country_label"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="0.85"
+            android:layout_marginStart="6dp"
             android:fontFamily="monospace"
-            android:gravity="end"
-            android:singleLine="true"
-            android:textColor="@color/text"
-            android:textSize="9.5sp" />
-
-        <TextView
-            android:id="@+id/result_jitter"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="0.8"
-            android:fontFamily="monospace"
-            android:gravity="end"
-            android:singleLine="true"
+            android:maxLines="1"
             android:textColor="@color/text_dim"
-            android:textSize="9sp" />
+            android:textSize="7.5sp" />
 
         <TextView
-            android:id="@+id/result_loss"
-            android:layout_width="0dp"
+            android:id="@+id/result_score"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="0.7"
+            android:layout_marginStart="6dp"
             android:fontFamily="monospace"
-            android:gravity="end"
-            android:singleLine="true"
+            android:maxLines="1"
             android:textColor="@color/text_dim"
-            android:textSize="9sp" />
-
-        <TextView
-            android:id="@+id/result_total"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="0.85"
-            android:fontFamily="monospace"
-            android:gravity="end"
-            android:singleLine="true"
-            android:textColor="@color/text_faint"
             android:textSize="9sp" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/result_metrics"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:fontFamily="monospace"
+        android:lineSpacingExtra="1dp"
+        android:maxLines="4"
+        android:textColor="@color/text_dim"
+        android:textSize="8.5sp" />
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
+        android:layout_marginTop="3dp"
         android:background="@color/border_soft" />
 </LinearLayout>

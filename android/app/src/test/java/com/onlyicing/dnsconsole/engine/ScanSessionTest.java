@@ -357,6 +357,93 @@ public class ScanSessionTest {
         assertEquals(CountryVerdict.Confidence.HIGH, verdict.confidence);
     }
 
+    private static GeoSource sleepingSource(final String id, final String code,
+                                            final long delayMs) {
+        return new GeoSource() {
+            @Override
+            public String id() {
+                return id;
+            }
+
+            @Override
+            public GeoAnswer lookup(String address) {
+                try {
+                    Thread.sleep(delayMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return GeoAnswer.unavailable(id, GeoSource.Kind.CANCELLED, "interrupted");
+                }
+                return GeoAnswer.found(id, code);
+            }
+        };
+    }
+
+    @Test
+    public void countryDetectionSkipsCandidatesThatNeverAnswered() throws Exception {
+        FakeProber prober = new FakeProber();
+        prober.alwaysTimeout.add("192.0.2.99");
+        final AtomicInteger lookups = new AtomicInteger();
+        GeoSource counting = new GeoSource() {
+            @Override
+            public String id() {
+                return "counted";
+            }
+
+            @Override
+            public GeoAnswer lookup(String address) {
+                lookups.incrementAndGet();
+                return GeoAnswer.found("counted", "DE");
+            }
+        };
+        DiscoverySpec spec = DiscoverySpec.builder()
+                .countries(new LinkedHashSet<String>())
+                .manual(Arrays.asList(new Resolver("Dead", "192.0.2.99", "manual", false)))
+                .maxResolvers(1)
+                .perCountry(1)
+                .screenSamples(2)
+                .deepSamples(3)
+                .detectCountries(true)
+                .build();
+        CountryDirectory directory = new CountryDirectory();
+        ScanSession session = new ScanSession(prober, handshake(0), detector(counting),
+                directory, null);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<ScanSession.Outcome> outcome = new AtomicReference<>();
+        session.start(spec, TARGET, CONFIG, listener(done, outcome));
+
+        assertTrue(done.await(20, TimeUnit.SECONDS));
+        assertEquals("a dead candidate has no country to look up", 0, lookups.get());
+        assertEquals(0, outcome.get().countriesDetected);
+        assertEquals(0, directory.size());
+    }
+
+    @Test
+    public void countryLookupsThatOutlastScreeningStillReachTheDirectory() throws Exception {
+        FakeProber prober = new FakeProber();
+        CountryDirectory directory = new CountryDirectory();
+        ScanSession session = new ScanSession(prober, handshake(0),
+                detector(sleepingSource("slow-a", "DE", 200),
+                        sleepingSource("slow-b", "DE", 200)),
+                directory, null);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<ScanSession.Outcome> outcome = new AtomicReference<>();
+        long began = System.currentTimeMillis();
+        session.start(germany().detectCountries(true).build(), TARGET, CONFIG,
+                listener(done, outcome));
+
+        assertTrue("the scan must still finish", done.await(30, TimeUnit.SECONDS));
+        ScanSession.Outcome result = outcome.get();
+        assertEquals("deep testing is unaffected by country lookups", 3, result.deepened);
+        for (ScanSession.ScreeningRow row : result.rows) {
+            assertEquals(4, row.samples.size());
+        }
+        assertEquals("the drain keeps the verdicts the scan paid for",
+                3, result.countriesDetected);
+        assertEquals(3, directory.size());
+        assertTrue("detection must not stall the scan for long",
+                System.currentTimeMillis() - began < 20000);
+    }
+
     @Test
     public void anEmptyPlanFinishesWithAnExplanation() throws Exception {
         FakeProber prober = new FakeProber();

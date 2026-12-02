@@ -14,9 +14,12 @@ import java.util.Map;
  * The recorded result of a country detection: every lookup, which sources answered,
  * whether they agreed, and the resulting confidence.
  *
- * <p>The app never presents a country as certain when the sources split or when there
- * is no data: {@link #confidence} is {@code UNKNOWN} for an unavailable result and
- * {@code LOW} whenever the answers disagree, even if one code is a majority.</p>
+ * <p>The app never presents a country as certain when the sources split or when there is
+ * no data: {@link #confidence} is {@code UNKNOWN} for an unavailable result and
+ * {@code LOW} whenever the answers disagree, even if one code is a majority. Every
+ * failure also keeps its {@link GeoSource.Kind}, so "not started", "timeout",
+ * "HTTP/API failure", "parsing failure" and "no usable result" stay distinguishable
+ * instead of collapsing into one silent "unknown".</p>
  */
 public final class CountryVerdict {
 
@@ -51,18 +54,42 @@ public final class CountryVerdict {
         public final String countryCode;
         public final boolean ok;
         public final String detail;
+        public final GeoSource.Kind kind;
 
         public Attempt(int repeat, String source, String countryCode, boolean ok, String detail) {
+            this(repeat, source, countryCode, ok, detail,
+                    ok ? GeoSource.Kind.OK : GeoSource.Kind.ERROR);
+        }
+
+        public Attempt(int repeat, String source, String countryCode, boolean ok, String detail,
+                       GeoSource.Kind kind) {
             this.repeat = repeat;
             this.source = source;
             this.countryCode = countryCode;
             this.ok = ok;
             this.detail = detail == null ? "" : detail;
+            this.kind = kind == null ? (ok ? GeoSource.Kind.OK : GeoSource.Kind.ERROR) : kind;
         }
 
         public String describe() {
-            return "repeat " + (repeat + 1) + " · " + source + " · "
-                    + (ok ? countryCode : "unavailable" + (detail.isEmpty() ? "" : " (" + detail + ")"));
+            if (ok) return "repeat " + (repeat + 1) + " · " + source + " · " + countryCode;
+            return "repeat " + (repeat + 1) + " · " + source + " · " + kindLabel(kind)
+                    + (detail.isEmpty() ? "" : " (" + detail + ")");
+        }
+    }
+
+    public static String kindLabel(GeoSource.Kind kind) {
+        if (kind == null) return "failure";
+        switch (kind) {
+            case OK: return "ok";
+            case TIMEOUT: return "timeout";
+            case HTTP: return "http failure";
+            case PARSE: return "parsing failure";
+            case NO_COUNTRY: return "no country";
+            case PRIVATE: return "private address";
+            case CANCELLED: return "cancelled";
+            case SKIPPED: return "not attempted";
+            default: return "failure";
         }
     }
 
@@ -77,11 +104,21 @@ public final class CountryVerdict {
     public final List<Attempt> attempts;
     public final int repeats;
     public final long detectedAt;
+    /** True when the per-resolver budget or a cancellation stopped the repeats early. */
+    public final boolean truncated;
 
     public CountryVerdict(String address, String countryCode, String countryName,
                           Consistency consistency, Confidence confidence,
                           List<String> sourcesAnswered, List<String> sourcesConflicting,
                           List<Attempt> attempts, int repeats, long detectedAt) {
+        this(address, countryCode, countryName, consistency, confidence, sourcesAnswered,
+                sourcesConflicting, attempts, repeats, detectedAt, false);
+    }
+
+    public CountryVerdict(String address, String countryCode, String countryName,
+                          Consistency consistency, Confidence confidence,
+                          List<String> sourcesAnswered, List<String> sourcesConflicting,
+                          List<Attempt> attempts, int repeats, long detectedAt, boolean truncated) {
         this.address = address;
         this.countryCode = countryCode;
         this.countryName = countryName == null && countryCode != null
@@ -93,14 +130,22 @@ public final class CountryVerdict {
         this.attempts = Collections.unmodifiableList(new ArrayList<>(attempts));
         this.repeats = repeats;
         this.detectedAt = detectedAt;
+        this.truncated = truncated;
     }
 
     public static CountryVerdict unknown(String address, String reason) {
         List<Attempt> attempts = new ArrayList<>();
-        attempts.add(new Attempt(0, "none", null, false, reason));
+        attempts.add(new Attempt(0, "none", null, false, reason, GeoSource.Kind.SKIPPED));
         return new CountryVerdict(address, null, null, Consistency.UNAVAILABLE, Confidence.UNKNOWN,
                 new ArrayList<String>(), new ArrayList<String>(), attempts, 0,
                 System.currentTimeMillis());
+    }
+
+    /** A cancellation: distinguished from "nothing answered" on purpose. */
+    public static CountryVerdict cancelled(String address, List<Attempt> attempts, int repeats) {
+        return new CountryVerdict(address, null, null, Consistency.UNAVAILABLE,
+                Confidence.UNKNOWN, new ArrayList<String>(), new ArrayList<String>(),
+                attempts, repeats, System.currentTimeMillis(), true);
     }
 
     public boolean known() {
@@ -113,17 +158,107 @@ public final class CountryVerdict {
         return countryCode + " · " + confidence.label();
     }
 
+    /** How many lookups produced a usable country. */
+    public int okCount() {
+        int ok = 0;
+        for (Attempt attempt : attempts) if (attempt.ok) ok++;
+        return ok;
+    }
+
+    /** How many lookups were actually attempted (skipped ones are not counted). */
+    public int attemptedCount() {
+        int count = 0;
+        for (Attempt attempt : attempts) {
+            if (attempt.kind != GeoSource.Kind.SKIPPED) count++;
+        }
+        return count;
+    }
+
+    /**
+     * The classification used in logs and the UI: detected, sources disagree, cancelled,
+     * timeout, HTTP/API failure, parsing failure, no usable country result or not started.
+     */
+    public String outcome() {
+        if (attempts.isEmpty()) return "not started";
+        if (known()) {
+            return consistency == Consistency.DISAGREEMENT
+                    ? "sources disagree" : "detected";
+        }
+        boolean cancelled = false;
+        boolean timeout = false;
+        boolean http = false;
+        boolean parse = false;
+        boolean noCountry = false;
+        boolean skipped = false;
+        for (Attempt attempt : attempts) {
+            if (attempt.ok) continue;
+            switch (attempt.kind) {
+                case CANCELLED:
+                    cancelled = true;
+                    break;
+                case TIMEOUT:
+                    timeout = true;
+                    break;
+                case HTTP:
+                    http = true;
+                    break;
+                case PARSE:
+                    parse = true;
+                    break;
+                case NO_COUNTRY:
+                case PRIVATE:
+                    noCountry = true;
+                    break;
+                case SKIPPED:
+                    skipped = true;
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (cancelled) return "cancelled";
+        if (timeout) return "timeout";
+        if (http) return "HTTP/API failure";
+        if (parse) return "parsing failure";
+        if (noCountry) return "no usable country result";
+        if (skipped) return "not started";
+        return "no usable country result";
+    }
+
+    /** Short, de-duplicated reasons for the failed lookups, for logs and the detail view. */
+    public String failureDetail() {
+        List<String> out = new ArrayList<>();
+        for (Attempt attempt : attempts) {
+            if (attempt.ok) continue;
+            String line = attempt.source + ": " + kindLabel(attempt.kind)
+                    + (attempt.detail.isEmpty() ? "" : " (" + attempt.detail + ")");
+            if (!out.contains(line)) out.add(line);
+            if (out.size() >= 3) break;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String line : out) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(line);
+        }
+        return sb.toString();
+    }
+
     public String describe() {
         StringBuilder sb = new StringBuilder();
         sb.append(address).append(" → ").append(known() ? countryName + " (" + countryCode + ")" : "unknown")
                 .append('\n');
-        sb.append("Consistency: ").append(consistency.name().toLowerCase(Locale.ROOT))
+        sb.append("Outcome: ").append(outcome())
+                .append(" · consistency: ").append(consistency.name().toLowerCase(Locale.ROOT))
                 .append(" · confidence: ").append(confidence.label()).append('\n');
-        sb.append("Repeats: ").append(repeats).append(" · sources answered: ")
+        sb.append("Repeats: ").append(repeats).append(" · lookups: ").append(okCount())
+                .append('/').append(attemptedCount()).append(" usable · sources answered: ")
                 .append(sourcesAnswered.isEmpty() ? "none" : join(sourcesAnswered)).append('\n');
+        if (truncated) sb.append("The per-resolver budget stopped the repeats early.\n");
         if (!sourcesConflicting.isEmpty()) {
             sb.append("Sources that disagreed: ").append(join(sourcesConflicting)).append('\n');
         }
+        String failures = failureDetail();
+        if (!failures.isEmpty()) sb.append("Failures: ").append(failures).append('\n');
         sb.append("Lookups:\n");
         for (Attempt attempt : attempts) sb.append("  ").append(attempt.describe()).append('\n');
         return sb.toString();
@@ -158,6 +293,7 @@ public final class CountryVerdict {
             object.put("confidence", confidence.name());
             object.put("repeats", repeats);
             object.put("at", detectedAt);
+            object.put("truncated", truncated);
             JSONArray answered = new JSONArray();
             for (String value : sourcesAnswered) answered.put(value);
             object.put("sources", answered);
@@ -171,6 +307,7 @@ public final class CountryVerdict {
                 item.put("source", attempt.source);
                 if (attempt.countryCode != null) item.put("code", attempt.countryCode);
                 item.put("ok", attempt.ok);
+                item.put("kind", attempt.kind.name());
                 item.put("detail", attempt.detail);
                 list.put(item);
             }
@@ -189,9 +326,15 @@ public final class CountryVerdict {
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.optJSONObject(i);
                 if (item == null) continue;
+                GeoSource.Kind kind;
+                try {
+                    kind = GeoSource.Kind.valueOf(item.optString("kind", "ERROR"));
+                } catch (IllegalArgumentException e) {
+                    kind = item.optBoolean("ok") ? GeoSource.Kind.OK : GeoSource.Kind.ERROR;
+                }
                 attempts.add(new Attempt(item.optInt("repeat"), item.optString("source"),
                         item.optString("code", null), item.optBoolean("ok"),
-                        item.optString("detail", "")));
+                        item.optString("detail", ""), kind));
             }
         }
         List<String> answered = new ArrayList<>();
@@ -206,11 +349,22 @@ public final class CountryVerdict {
         }
         String code = object.optString("code", null);
         if (code != null && code.trim().isEmpty()) code = null;
+        CountryVerdict.Consistency consistency;
+        CountryVerdict.Confidence confidence;
+        try {
+            consistency = Consistency.valueOf(object.optString("consistency", "UNAVAILABLE"));
+        } catch (IllegalArgumentException e) {
+            consistency = Consistency.UNAVAILABLE;
+        }
+        try {
+            confidence = Confidence.valueOf(object.optString("confidence", "UNKNOWN"));
+        } catch (IllegalArgumentException e) {
+            confidence = Confidence.UNKNOWN;
+        }
         return new CountryVerdict(object.optString("address"), code,
                 code == null ? null : CountryCatalog.countryName(code),
-                Consistency.valueOf(object.optString("consistency", "UNAVAILABLE")),
-                Confidence.valueOf(object.optString("confidence", "UNKNOWN")),
-                answered, conflict, attempts, object.optInt("repeats"),
-                object.optLong("at"));
+                consistency, confidence, answered, conflict, attempts,
+                object.optInt("repeats"), object.optLong("at"),
+                object.optBoolean("truncated", false));
     }
 }

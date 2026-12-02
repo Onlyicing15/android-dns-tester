@@ -103,6 +103,18 @@
                 android:textSize="7.5sp" />
 
             <TextView
+                android:id="@+id/result_detect"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="24dp"
+                android:gravity="center"
+                android:paddingStart="7dp"
+                android:paddingEnd="7dp"
+                android:text="DETECT COUNTRIES"
+                android:textColor="@color/text_dim"
+                android:textSize="7.5sp" />
+
+            <TextView
                 android:id="@+id/result_ai"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -139,54 +151,33 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="8dp"
-        android:paddingEnd="6dp">
+        android:paddingEnd="7dp">
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1.65"
+            android:layout_weight="1"
             android:letterSpacing="0.08"
-            android:text="RESOLVER"
+            android:text="RANK · RESOLVER"
             android:textColor="@color/text_faint"
             android:textSize="7sp" />
 
         <TextView
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="0.85"
             android:gravity="end"
             android:letterSpacing="0.06"
-            android:text="DNS"
+            android:text="COUNTRY"
             android:textColor="@color/text_faint"
             android:textSize="7sp" />
 
         <TextView
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="0.8"
+            android:layout_marginStart="8dp"
             android:gravity="end"
             android:letterSpacing="0.06"
-            android:text="JIT"
-            android:textColor="@color/text_faint"
-            android:textSize="7sp" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="0.7"
-            android:gravity="end"
-            android:letterSpacing="0.06"
-            android:text="FAIL"
-            android:textColor="@color/text_faint"
-            android:textSize="7sp" />
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="0.85"
-            android:gravity="end"
-            android:letterSpacing="0.06"
-            android:text="EST."
+            android:text="SCORE"
             android:textColor="@color/text_faint"
             android:textSize="7sp" />
     </LinearLayout>
@@ -219,12 +210,12 @@
         android:id="@+id/result_legend"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:maxLines="2"
+        android:maxLines="3"
         android:paddingStart="7dp"
         android:paddingTop="3dp"
         android:paddingEnd="7dp"
         android:paddingBottom="4dp"
-        android:text="EST. = DNS median + endpoint connect median (derived). Rank requires ≥90% replies, ≥3 samples and a verified address."
+        android:text="DNS median · P95 · JIT jitter · LOSS failed probes · TCP endpoint handshake · n samples. — = not measured. S = profile score (100 = best fit). Tap a row for the full breakdown."
         android:textColor="@color/text_faint"
         android:textSize="7sp" />
 </LinearLayout>

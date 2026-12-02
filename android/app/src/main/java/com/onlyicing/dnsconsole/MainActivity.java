@@ -32,6 +32,7 @@ import com.onlyicing.dnsconsole.engine.BenchmarkConfig;
 import com.onlyicing.dnsconsole.engine.Catalog;
 import com.onlyicing.dnsconsole.engine.ComparisonReport;
 import com.onlyicing.dnsconsole.engine.CountryDirectory;
+import com.onlyicing.dnsconsole.engine.CountryVerdict;
 import com.onlyicing.dnsconsole.engine.Diagnostics;
 import com.onlyicing.dnsconsole.engine.DnsProber;
 import com.onlyicing.dnsconsole.engine.MtuDiagnostics;
@@ -54,6 +55,7 @@ import com.onlyicing.dnsconsole.engine.BufferbloatAnalyzer;
 import com.onlyicing.dnsconsole.engine.BufferbloatConfig;
 import com.onlyicing.dnsconsole.ui.Anim;
 import com.onlyicing.dnsconsole.ui.BufferbloatDialog;
+import com.onlyicing.dnsconsole.ui.CountryService;
 import com.onlyicing.dnsconsole.ui.DiscoveryDialog;
 import com.onlyicing.dnsconsole.ui.DiscoveryStore;
 import com.onlyicing.dnsconsole.ui.DnsManagerDialog;
@@ -105,6 +107,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private HistoryStore history;
     private DiscoveryStore discoveryStore;
     private DiscoveryDialog discoveryDialog;
+    private CountryService countryService;
     private RankProfile rankProfile = RankProfile.FASTEST;
     private RankWeights customWeights = RankProfile.defaultWeights(RankProfile.BALANCED);
     private final Set<String> countryFilter = new LinkedHashSet<>();
@@ -151,6 +154,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private TextView resultSort;
     private TextView resultEmpty;
     private TextView resultCountry;
+    private TextView resultDetect;
     private TextView resultAi;
     private RecyclerView resultList;
 
@@ -214,6 +218,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         resolverStore = new ResolverStore(this);
         history = new HistoryStore(this);
         discoveryStore = new DiscoveryStore(this);
+        countryService = new CountryService(discoveryStore.countries());
         ThemeApplier.applyFull(this, ui);
 
         Object retained = getLastCustomNonConfigurationInstance();
@@ -276,6 +281,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         resultCount = findViewById(R.id.result_count);
         resultSort = findViewById(R.id.result_sort);
         resultCountry = findViewById(R.id.result_country);
+        resultDetect = findViewById(R.id.result_detect);
         resultAi = findViewById(R.id.result_ai);
         resultEmpty = findViewById(R.id.result_empty);
         resultList = findViewById(R.id.result_list);
@@ -614,6 +620,14 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 }
             });
         }
+        if (resultDetect != null) {
+            resultDetect.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    detectCountriesNow();
+                }
+            });
+        }
         if (resultAi != null) {
             resultAi.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -910,7 +924,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             groups.add(group);
         }
         if (groups.isEmpty()) {
-            toast("No countries yet: run a discovery scan or detect countries");
+            toast("No countries yet: tap DETECT COUNTRIES or run a discovery scan");
             return;
         }
         final boolean[] checked = new boolean[groups.size()];
@@ -948,13 +962,99 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 .show();
     }
 
+    /**
+     * The chip states both the active filter and how much country data actually exists,
+     * so "ALL" can no longer hide a table where nothing was ever detected.
+     */
     private void updateCountryChip() {
         if (resultCountry == null) return;
-        resultCountry.setText(countryFilter.isEmpty() ? "COUNTRY: ALL"
-                : "COUNTRY: " + countryFilter.size());
+        List<ResultRow> rows = visibleRows();
+        int known = 0;
+        for (ResultRow row : rows) {
+            if (row.resolver != null && row.resolver.hasCountry()) known++;
+        }
+        String text = countryFilter.isEmpty() ? "COUNTRY: ALL"
+                : "COUNTRY: " + countryFilter.size();
+        if (!rows.isEmpty()) text += " · " + known + "/" + rows.size() + " known";
+        resultCountry.setText(text);
+        if (resultDetect != null) {
+            resultDetect.setText(countryService != null && countryService.isRunning()
+                    ? "DETECTING…" : "DETECT COUNTRIES");
+        }
         resultCountry.setTextColor(countryFilter.isEmpty()
                 ? ContextCompat.getColor(this, R.color.text_faint)
                 : ContextCompat.getColor(this, R.color.accent));
+    }
+
+    /** Standalone action: country detection for the rows on screen (or the selection). */
+    private void detectCountriesNow() {
+        List<Resolver> resolvers = new ArrayList<>();
+        for (ResultRow row : visibleRows()) {
+            if (row.resolver != null) resolvers.add(row.resolver);
+        }
+        if (resolvers.isEmpty()) resolvers = resolverAdapter.selected();
+        if (resolvers.isEmpty()) {
+            toast("Select at least one resolver first");
+            return;
+        }
+        if (countryService == null) return;
+        if (countryService.isRunning()) {
+            toast("Country detection is already running");
+            return;
+        }
+        startCountryDetection(resolvers, "results panel");
+    }
+
+    /**
+     * Runs country detection for the resolvers of the current benchmark on its own thread.
+     * It never touches the probe pool, so DNS measurements and Pause/Stop are unaffected.
+     */
+    private void startCountryDetection(final List<Resolver> resolvers, final String reason) {
+        if (countryService == null || countryService.isRunning()) return;
+        LogBus.log("INFO", "country detection requested · " + reason + " · "
+                + resolvers.size() + " resolvers");
+        updateCountryChip();
+        countryService.start(resolvers, new CountryService.Listener() {
+            @Override
+            public void onStart(final int total, final int cached) {
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        updateCountryChip();
+                        if (cached > 0) toast(cached + " countries reused from cache");
+                    }
+                });
+            }
+
+            @Override
+            public void onVerdict(final Resolver resolver, final CountryVerdict verdict,
+                                  final boolean cached) {
+                if (discoveryStore != null) discoveryStore.record(verdict);
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        updateCountryChip();
+                        refreshAfterRanking();
+                    }
+                });
+            }
+
+            @Override
+            public void onFinished(final int known, final int unknown, final boolean cancelled) {
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        updateCountryChip();
+                        refreshAfterRanking();
+                        toast("Country detection " + (cancelled ? "stopped" : "done")
+                                + " · " + known + " detected · " + unknown + " unknown");
+                    }
+                });
+            }
+        });
     }
 
     private List<Resolver> resolversOf(List<ResultRow> rows) {
@@ -1476,7 +1576,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             return;
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("profile,target,hosts,resolver,address,country,median_ms,mean_ms,p95_ms,min_ms,")
+        sb.append("profile,target,hosts,resolver,address,country,country_confidence,")
+                .append("median_ms,mean_ms,p95_ms,min_ms,")
                 .append("max_ms,stddev_ms,jitter_ms,cv,samples,failures,success_pct,")
                 .append("tcp_ms,confidence_pct,score,rank,country_rank,eligible\n");
         for (ResultsAdapter.Row shown : displayedRows) {
@@ -1487,6 +1588,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                     .append(csv(row.resolver.name)).append(',')
                     .append(csv(row.resolver.address)).append(',')
                     .append(csv(row.resolver.hasCountry() ? row.resolver.countryCode : "")).append(',')
+                    .append(csv(row.resolver.countryConfidence)).append(',')
                     .append(num(row.median)).append(',')
                     .append(num(row.mean)).append(',')
                     .append(num(row.p95)).append(',')
@@ -1633,6 +1735,9 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 + resolvers.size() + " resolvers × " + targets.size() + " targets · path " + pathId);
         refreshNetworkState();
         controller.start(config, pathId, resolvers, targets);
+        // Country detection is part of a benchmark, not only of discovery: without this a
+        // normal run never resolved a country and the country column stayed empty.
+        startCountryDetection(resolvers, "benchmark");
     }
 
     private void restoreState() {
@@ -1811,6 +1916,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         } else {
             resultCount.setText(out.size() + " rows");
         }
+        updateCountryChip();
     }
 
     /** Weights for the active profile; the custom profile uses the user's sliders. */
