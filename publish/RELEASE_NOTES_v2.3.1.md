@@ -29,10 +29,12 @@ nothing on a phone. The causes were in the wiring, not the providers:
 What changed:
 
 - Country detection is now part of every run. `CountryService` drives it for the
-  benchmark's resolvers (and for the rows on screen via **DETECT COUNTRIES**), on
-  its own daemon thread, reusing cached verdicts, writing into the persisted
-  country directory and reporting each verdict so the table and the filter update
-  live. It never touches the probe pool: DNS timing, Pause and Stop are unaffected.
+  benchmark's resolvers when the run finishes (a stopped run detects on its partial
+  rows) and for the rows on screen via **DETECT COUNTRIES**. It runs on its own
+  daemon thread, reuses cached verdicts, writes into the persisted country
+  directory and reports each verdict so the table and the filter update live.
+  Automatic lookups never overlap the latency samples, and detection never touches
+  the probe pool, so Pause and Stop are unaffected.
 - Detection is bounded. The three sources of a repeat are queried **in parallel**,
   each lookup has a hard timeout, and one resolver has a 15 s budget. A verdict
   records when the budget cut the repeats short instead of pretending they ran.
@@ -76,15 +78,16 @@ column and still reflects exactly what is on screen.
 
 ### Verification
 
-- `:app:testDebugUnitTest`: **220 tests, 0 failures**.
+- `:app:testDebugUnitTest`: **221 tests, 0 failures**.
 - New coverage: parallel lookups, budget truncation, timeout classification,
   cancellation, kind/JSON round-trip, log lines, the country service (detection,
-  cache reuse, limits, double start, cancel), automatic detection during a scan
-  (including dead candidates being skipped and slow lookups surviving the drain),
-  the compact row formatter, the activity-level table wiring and a 320 dp / 3×
-  text layout test.
+  cache reuse, limits, double start, cancel), automatic detection once a run has
+  finished (and after a scan, with dead candidates skipped and slow lookups
+  surviving the drain), the compact row formatter, the activity-level table wiring
+  and a 320 dp / 3× text layout test.
 - Signed release APK `dns-console-2.3.1.apk`, `versionCode=25`,
-  `versionName=2.3.1`, `com.onlyicing.dnsconsole`, 2,881,127 bytes,
+  `versionName=2.3.1`, `com.onlyicing.dnsconsole`, 2,881,111 bytes,
+  sha256 `8ce84a40e57cf0c20e087193d04e149bac8c1c57d5e9ee59bb6ef688915a293f`,
   `apksigner verify` OK with the same signer as 2.3.0.
 
 ### Not verified on a device

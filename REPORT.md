@@ -782,13 +782,17 @@ trace in the log. Both are explained by the wiring, not by blocked providers:
 - `ui/DiscoveryDialog` — discovery logs are mirrored into `LogBus`, the detect-only
   action resets/cancels its detector, logs start and per-resolver outcome, and the
   finish line reports detected/total.
-- `MainActivity` — starts `CountryService` with every benchmark, adds the
-  **DETECT COUNTRIES** action to the results toolbar, re-ranks and repaints on each
-  verdict, shows `<known>/<rows> known` in the country chip, and exports
-  `country_confidence` in the CSV.
+- `MainActivity` — starts `CountryService` when a benchmark finishes (including a
+  stopped run, so partial rows get countries too), adds the **DETECT COUNTRIES**
+  action to the results toolbar, re-ranks and repaints on each verdict, shows
+  `<known>/<rows> known` in the country chip, and exports `country_confidence` in
+  the CSV.
 
-Detection still never shares the probe pool, so DNS latency, Pause and Stop are
-unchanged; the country work is cancelled with the scan and keeps finished results.
+Automatic detection starts only after the benchmark has stopped measuring, so no
+geolocation request can add traffic while latency is sampled; the toolbar action
+covers a mid-run request. Detection never shares the probe pool, so Pause and Stop
+are unaffected, and the country work is cancelled with a discovery scan while its
+finished verdicts are kept.
 
 ### 10.3 Compact results table
 
@@ -820,17 +824,18 @@ availability, country and confidence, status, loss), `CompactRowLayoutTest`
 (320 dp at 3.6× effective text: wraps, no ellipsis, country/score/name still
 visible), `ResultsUiTest` (finished run renders the strip, unknown country is
 explicit, a detected country and the filter chip update, detect action refuses an
-empty selection), plus `ScanSessionTest` additions (dead candidates are not
+empty selection, and a finished run logging `country detection requested ·
+benchmark finished`), plus `ScanSessionTest` additions (dead candidates are not
 geo-located; slow country lookups survive the scan drain).
 
-Full suite: **220 tests, 0 failures** (`:app:testDebugUnitTest`, Robolectric
-sdk 33, 1 m 32 s).
+Full suite: **221 tests, 0 failures** (`:app:testDebugUnitTest`, Robolectric
+sdk 33, 2 m 3 s).
 
 ### 10.5 Build and signing
 
 - `:app:assembleRelease` → `publish/dns-console-2.3.1.apk`,
-  **2,881,127 bytes**,
-  sha256 `61536ded3bee9dc12a0e571c07e3fcd3e237e4a5e3ab8df445da8d62a709d749`.
+  **2,881,111 bytes**,
+  sha256 `8ce84a40e57cf0c20e087193d04e149bac8c1c57d5e9ee59bb6ef688915a293f`.
 - `apksigner verify --print-certs`: OK, `CN=DNS Console, O=Onlyicing1`,
   SHA-256 `0f0cec62f01c4f8d2c06ea4cf4717f6519502932843df2121ad5799486697394`.
 - `aapt dump badging`: `com.onlyicing.dnsconsole`, `versionCode='25'`,

@@ -986,6 +986,11 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 : ContextCompat.getColor(this, R.color.accent));
     }
 
+    /** Test seam: swaps the network-backed detector for a deterministic one. */
+    void setCountryServiceForTest(CountryService service) {
+        this.countryService = service;
+    }
+
     /** Standalone action: country detection for the rows on screen (or the selection). */
     private void detectCountriesNow() {
         List<Resolver> resolvers = new ArrayList<>();
@@ -1735,9 +1740,6 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 + resolvers.size() + " resolvers × " + targets.size() + " targets · path " + pathId);
         refreshNetworkState();
         controller.start(config, pathId, resolvers, targets);
-        // Country detection is part of a benchmark, not only of discovery: without this a
-        // normal run never resolved a country and the country column stayed empty.
-        startCountryDetection(resolvers, "benchmark");
     }
 
     private void restoreState() {
@@ -2140,6 +2142,10 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                         + result.connectionFailures() + " · invalid " + result.invalidReplies());
                 updateNetworkReportData();
                 refreshNetworkState();
+                // Country detection belongs to a benchmark, not only to discovery. It starts
+                // once the run has finished so no geolocation request can add traffic while
+                // latency is being measured; a stopped run detects on its partial rows.
+                startCountryDetection(result.resolvers, "benchmark finished");
             }
         });
     }

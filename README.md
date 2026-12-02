@@ -70,10 +70,12 @@ Discovery screens every selected region first, deepens the promising candidates,
 then keeps exploring the rest — cheap screening instead of probing every address
 equally, without dropping a candidate for one unlucky sample.
 
-**DETECT COUNTRIES** in the results toolbar geo-locates the rows on screen, and
-detection also starts automatically with every benchmark and discovery scan. It
-uses its own threads — never the probe pool — so DNS timing and Pause/Stop are
-unaffected.
+**DETECT COUNTRIES** in the results toolbar geo-locates the rows on screen.
+Detection also starts automatically when a benchmark finishes (including a stopped
+run, so partial results get countries too) and during a discovery scan. Automatic
+lookups start only after the benchmark has stopped measuring, so no geolocation
+traffic can overlap the latency samples; the button covers a mid-run request, and
+detection always uses its own threads — never the probe pool.
 
 Each resolver gets **three repeats** against three HTTPS sources (ipwho.is,
 ipapi.co, rdap.org). The sources of one repeat are queried in parallel and a
@@ -163,7 +165,7 @@ of the page scrolling; landscape/tablet layouts use extra columns.
 
 ```bash
 cd android
-./gradlew :app:testDebugUnitTest    # 220 JVM tests (engine, network, country, theme, layout, bufferbloat)
+./gradlew :app:testDebugUnitTest    # 221 JVM tests (engine, network, country, theme, layout, bufferbloat)
 ./gradlew :app:assembleRelease      # signed APK, needs JDK 17 + Android SDK 34
 ```
 

@@ -14,12 +14,16 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.onlyicing.dnsconsole.engine.BenchmarkConfig;
 import com.onlyicing.dnsconsole.engine.Catalog;
+import com.onlyicing.dnsconsole.engine.CountryDetector;
+import com.onlyicing.dnsconsole.engine.CountryDirectory;
+import com.onlyicing.dnsconsole.engine.GeoSource;
 import com.onlyicing.dnsconsole.engine.EdgeResult;
 import com.onlyicing.dnsconsole.engine.LogBus;
 import com.onlyicing.dnsconsole.engine.Resolver;
 import com.onlyicing.dnsconsole.engine.RunSummary;
 import com.onlyicing.dnsconsole.engine.TargetService;
 import com.onlyicing.dnsconsole.engine.UnitResult;
+import com.onlyicing.dnsconsole.ui.CountryService;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -33,7 +37,9 @@ import org.robolectric.shadows.ShadowDialog;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * End-to-end wiring of the compact results table: after a finished run the list shows the
@@ -67,6 +73,41 @@ public class ResultsUiTest {
                 Collections.singletonList(target));
     }
 
+    /**
+     * Replaces the network-backed country service with a deterministic one: the automatic
+     * detection a finished run triggers must not reach public providers from a unit test.
+     */
+    private static void installCountryService(MainActivity activity,
+                                              final Map<String, String> answers) {
+        List<GeoSource> sources = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            final String id = "fake-" + (i + 1);
+            sources.add(new GeoSource() {
+                @Override
+                public String id() {
+                    return id;
+                }
+
+                @Override
+                public GeoAnswer lookup(String address) {
+                    String code = answers.get(address);
+                    return code == null
+                            ? GeoAnswer.unavailable(id, GeoSource.Kind.HTTP, "HTTP 503")
+                            : GeoAnswer.found(id, code);
+                }
+            });
+        }
+        // Three agreeing answers from three sources: the same HIGH confidence a real
+        // detection would record, so the row text is deterministic.
+        CountryDetector detector = new CountryDetector(sources, 3, 0, 2000,
+                new CountryDetector.Sleeper() {
+                    @Override
+                    public void sleep(long ms) {
+                    }
+                });
+        activity.setCountryServiceForTest(new CountryService(new CountryDirectory(), detector));
+    }
+
     private static void layout(MainActivity activity) {
         View content = activity.findViewById(android.R.id.content);
         DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
@@ -97,6 +138,7 @@ public class ResultsUiTest {
         List<Resolver> resolvers = Arrays.asList(
                 new Resolver("Cloudflare", "1.1.1.1", "Cloudflare", false),
                 new Resolver("Google", "8.8.8.8", "Google", false));
+        installCountryService(activity, new HashMap<String, String>());
         activity.onFinished(summary(resolvers));
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
@@ -132,6 +174,9 @@ public class ResultsUiTest {
         Resolver cloudflare = new Resolver("Cloudflare", "1.1.1.1", "Cloudflare", false);
         cloudflare.applyCountry("DE", "Germany", "high");
         Resolver google = new Resolver("Google", "8.8.8.8", "Google", false);
+        Map<String, String> answers = new HashMap<>();
+        answers.put("1.1.1.1", "DE");
+        installCountryService(activity, answers);
         activity.onFinished(summary(Arrays.asList(cloudflare, google)));
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
@@ -154,6 +199,18 @@ public class ResultsUiTest {
         AlertDialog dialog = (AlertDialog) latest;
         assertTrue("the detected country must be selectable",
                 dialog.getListView().getAdapter().getCount() >= 2);
+    }
+
+    @Test
+    public void finishingARunRequestsCountryDetection() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        installCountryService(activity, new HashMap<String, String>());
+        activity.onFinished(summary(Collections.singletonList(
+                new Resolver("Cloudflare", "1.1.1.1", "Cloudflare", false))));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        String log = LogBus.dump();
+        assertTrue("a finished benchmark must ask for countries: " + log,
+                log.contains("country detection requested · benchmark finished"));
     }
 
     @Test
