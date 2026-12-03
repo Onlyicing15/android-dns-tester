@@ -47,6 +47,17 @@ public final class CountryVerdict {
         }
     }
 
+    /**
+     * The persisted freshness/verifiability state of a record.
+     *
+     * <p>{@link #FRESH} and {@link #STALE} are the only states that may show a flag.
+     * {@link #STALE} keeps the last known valid country, dimmed and explicitly labelled;
+     * the other states never borrow a previous country.</p>
+     */
+    public enum Status {
+        FRESH, STALE, DISPUTED, FAILED, UNKNOWN, PRIVATE
+    }
+
     /** One lookup attempt (repeat × source). */
     public static final class Attempt {
         public final int repeat;
@@ -106,6 +117,12 @@ public final class CountryVerdict {
     public final long detectedAt;
     /** True when the per-resolver budget or a cancellation stopped the repeats early. */
     public final boolean truncated;
+    /** Region name, only when a source actually returned one; otherwise null. */
+    public final String region;
+    /** Persisted status; the wall-clock view is {@link #statusAt(long)}. */
+    public final Status status;
+    /** Why the last refresh failed, or "" — kept separately from the last valid answer. */
+    public final String lastError;
 
     public CountryVerdict(String address, String countryCode, String countryName,
                           Consistency consistency, Confidence confidence,
@@ -119,6 +136,15 @@ public final class CountryVerdict {
                           Consistency consistency, Confidence confidence,
                           List<String> sourcesAnswered, List<String> sourcesConflicting,
                           List<Attempt> attempts, int repeats, long detectedAt, boolean truncated) {
+        this(address, countryCode, countryName, consistency, confidence, sourcesAnswered,
+                sourcesConflicting, attempts, repeats, detectedAt, truncated, null, null, "");
+    }
+
+    public CountryVerdict(String address, String countryCode, String countryName,
+                          Consistency consistency, Confidence confidence,
+                          List<String> sourcesAnswered, List<String> sourcesConflicting,
+                          List<Attempt> attempts, int repeats, long detectedAt, boolean truncated,
+                          String region, Status status, String lastError) {
         this.address = address;
         this.countryCode = countryCode;
         this.countryName = countryName == null && countryCode != null
@@ -131,6 +157,15 @@ public final class CountryVerdict {
         this.repeats = repeats;
         this.detectedAt = detectedAt;
         this.truncated = truncated;
+        this.region = region == null || region.trim().isEmpty() ? null : region.trim();
+        this.lastError = lastError == null ? "" : lastError;
+        this.status = status != null ? status : initialStatus(consistency, countryCode);
+    }
+
+    private static Status initialStatus(Consistency consistency, String countryCode) {
+        if (countryCode == null) return null;
+        if (consistency == Consistency.DISAGREEMENT) return Status.DISPUTED;
+        return Status.FRESH;
     }
 
     public static CountryVerdict unknown(String address, String reason) {
@@ -139,6 +174,16 @@ public final class CountryVerdict {
         return new CountryVerdict(address, null, null, Consistency.UNAVAILABLE, Confidence.UNKNOWN,
                 new ArrayList<String>(), new ArrayList<String>(), attempts, 0,
                 System.currentTimeMillis());
+    }
+
+    /** A private/reserved address: never queried, never displayed, permanently private. */
+    public static CountryVerdict privateAddress(String address) {
+        List<Attempt> attempts = new ArrayList<>();
+        attempts.add(new Attempt(0, "none", null, false,
+                "private, loopback or reserved address", GeoSource.Kind.PRIVATE));
+        return new CountryVerdict(address, null, null, Consistency.UNAVAILABLE,
+                Confidence.UNKNOWN, new ArrayList<String>(), new ArrayList<String>(),
+                attempts, 0, System.currentTimeMillis(), false, null, Status.PRIVATE, "");
     }
 
     /** A cancellation: distinguished from "nothing answered" on purpose. */
@@ -156,6 +201,61 @@ public final class CountryVerdict {
     public String label() {
         if (!known()) return "unknown";
         return countryCode + " · " + confidence.label();
+    }
+
+    /**
+     * The state this record is in at {@code now}, combining the persisted status with the
+     * expiry policy. Never invents freshness: a record whose window passed reads STALE.
+     */
+    public Status statusAt(long now) {
+        if (status == Status.PRIVATE) return Status.PRIVATE;
+        if (consistency == Consistency.DISAGREEMENT) return Status.DISPUTED;
+        if (countryCode != null && confidence != Confidence.UNKNOWN) {
+            if (status == Status.STALE) return Status.STALE;
+            return CountryExpiry.isFresh(this, now) ? Status.FRESH : Status.STALE;
+        }
+        if (status == Status.FAILED) return Status.FAILED;
+        if (allAttemptsPrivate()) return Status.PRIVATE;
+        boolean attempted = false;
+        for (Attempt attempt : attempts) {
+            if (attempt.kind != GeoSource.Kind.SKIPPED
+                    && attempt.kind != GeoSource.Kind.CANCELLED) {
+                attempted = true;
+                break;
+            }
+        }
+        if (attempted) return Status.FAILED;
+        return Status.UNKNOWN;
+    }
+
+    /** The code that may be displayed at {@code now}, or null for every non-displayable state. */
+    public String displayCode(long now) {
+        Status state = statusAt(now);
+        if (state != Status.FRESH && state != Status.STALE) return null;
+        return countryCode;
+    }
+
+    /** True when this record holds a usable, displayable country at {@code now}. */
+    public boolean displayable(long now) {
+        return displayCode(now) != null;
+    }
+
+    private boolean allAttemptsPrivate() {
+        if (attempts.isEmpty()) return false;
+        for (Attempt attempt : attempts) {
+            if (attempt.kind != GeoSource.Kind.PRIVATE) return false;
+        }
+        return true;
+    }
+
+    /**
+     * A failed refresh over a previously valid record: the country and its evidence are
+     * kept, the timestamp moves to {@code now}, and the record reads STALE with the reason.
+     */
+    public CountryVerdict asStale(long now, String reason) {
+        return new CountryVerdict(address, countryCode, countryName, consistency, confidence,
+                sourcesAnswered, sourcesConflicting, attempts, repeats, now, truncated, region,
+                Status.STALE, reason);
     }
 
     /** How many lookups produced a usable country. */
@@ -289,11 +389,15 @@ public final class CountryVerdict {
         try {
             object.put("address", address);
             if (countryCode != null) object.put("code", countryCode);
+            if (countryName != null) object.put("name", countryName);
             object.put("consistency", consistency.name());
             object.put("confidence", confidence.name());
             object.put("repeats", repeats);
             object.put("at", detectedAt);
             object.put("truncated", truncated);
+            if (region != null) object.put("region", region);
+            if (status != null) object.put("status", status.name());
+            if (!lastError.isEmpty()) object.put("error", lastError);
             JSONArray answered = new JSONArray();
             for (String value : sourcesAnswered) answered.put(value);
             object.put("sources", answered);
@@ -361,10 +465,22 @@ public final class CountryVerdict {
         } catch (IllegalArgumentException e) {
             confidence = Confidence.UNKNOWN;
         }
+        Status status = null;
+        String rawStatus = object.optString("status", "");
+        if (!rawStatus.isEmpty()) {
+            try {
+                status = Status.valueOf(rawStatus);
+            } catch (IllegalArgumentException e) {
+                status = null;
+            }
+        }
+        String storedName = object.optString("name", null);
+        if (storedName != null && storedName.trim().isEmpty()) storedName = null;
         return new CountryVerdict(object.optString("address"), code,
-                code == null ? null : CountryCatalog.countryName(code),
+                storedName != null ? storedName : code == null ? null : CountryCatalog.countryName(code),
                 consistency, confidence, answered, conflict, attempts,
                 object.optInt("repeats"), object.optLong("at"),
-                object.optBoolean("truncated", false));
+                object.optBoolean("truncated", false),
+                object.optString("region", null), status, object.optString("error", ""));
     }
 }

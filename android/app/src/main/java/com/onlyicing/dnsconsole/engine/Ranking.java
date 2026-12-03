@@ -111,6 +111,10 @@ public final class Ranking {
             Collections.sort(eligible, new Comparator<ResultRow>() {
                 @Override
                 public int compare(ResultRow a, ResultRow b) {
+                    // Rows without a supported country never rank above a real country.
+                    boolean unknownA = "unknown".equals(groupOf(a));
+                    boolean unknownB = "unknown".equals(groupOf(b));
+                    if (unknownA != unknownB) return unknownA ? 1 : -1;
                     int c = Double.compare(groupBest.get(groupOf(a)), groupBest.get(groupOf(b)));
                     if (c != 0) return c;
                     c = groupOf(a).compareToIgnoreCase(groupOf(b));

@@ -209,8 +209,9 @@ public final class ScanSession {
             sb.append("resolver,address,country,country_confidence,samples,attempts,median_ms,")
                     .append("jitter_ms,p95_ms,success_pct,tcp_ms,verified,stage,note\n");
             for (ScreeningRow row : rows) {
-                String code = row.country != null && row.country.known()
-                        ? row.country.countryCode
+                String code = row.country != null
+                        ? (row.country.displayCode(System.currentTimeMillis()) == null ? ""
+                        : row.country.displayCode(System.currentTimeMillis()))
                         : (row.resolver.countryCode == null ? "" : row.resolver.countryCode);
                 String confidence = row.country != null ? row.country.confidence.label()
                         : row.resolver.countryConfidence;
@@ -642,8 +643,8 @@ public final class ScanSession {
                         directory.put(verdict);
                         synchronized (lock) {
                             entry.country = verdict;
-                            entry.resolver.applyCountry(verdict.countryCode, verdict.countryName,
-                                    verdict.confidence.label());
+                            CountryDirectory.applyTo(entry.resolver, verdict,
+                                    System.currentTimeMillis());
                         }
                         Listener l = listener;
                         if (l != null) l.onCountry(entry.resolver, verdict);
@@ -823,8 +824,8 @@ public final class ScanSession {
                     CountryVerdict verdict = CountryVerdict.fromJson(item.optJSONObject("country"));
                     if (verdict != null) {
                         entry.country = verdict;
-                        entry.resolver.applyCountry(verdict.countryCode, verdict.countryName,
-                                verdict.confidence.label());
+                        CountryDirectory.applyTo(entry.resolver, verdict,
+                                System.currentTimeMillis());
                     }
                     if (entry.sampleCount() >= spec.deepSamples) entry.stage = Stage.DONE;
                     else if (entry.sampleCount() > 0) entry.stage = Stage.SCREENED;

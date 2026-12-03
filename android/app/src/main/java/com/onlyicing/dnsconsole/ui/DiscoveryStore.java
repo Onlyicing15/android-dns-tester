@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import com.onlyicing.dnsconsole.engine.CountryDirectory;
+import com.onlyicing.dnsconsole.engine.CountryStore;
 import com.onlyicing.dnsconsole.engine.CountryVerdict;
 import com.onlyicing.dnsconsole.engine.DiscoverySpec;
 
@@ -26,24 +27,45 @@ public final class DiscoveryStore {
     private static final int MAX_PROFILES = 20;
 
     private final SharedPreferences prefs;
-    private final CountryDirectory directory = new CountryDirectory();
+    private final CountryStore countryStore;
 
     public DiscoveryStore(Context context) {
         this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        directory.load(prefs.getString("countries", "[]"));
+        this.countryStore = new CountryStore(new CountryStore.Sink() {
+            @Override
+            public String read(String key) {
+                return prefs.getString(key, null);
+            }
+
+            @Override
+            public void write(String key, String value) {
+                prefs.edit().putString(key, value).apply();
+            }
+        });
+        countryStore.load();
     }
 
+    /** The in-memory index of every stored verdict; reads are immediate and local. */
     public CountryDirectory countries() {
-        return directory;
+        return countryStore.directory();
+    }
+
+    /** The durable, bounded store — the only writer of persisted country data. */
+    public CountryStore countryStore() {
+        return countryStore;
     }
 
     public void record(CountryVerdict verdict) {
-        directory.put(verdict);
-        prefs.edit().putString("countries", directory.toJson()).apply();
+        countryStore.record(verdict);
+    }
+
+    /** Adds a monitor verdict in memory; the store flushes in batches and on finish. */
+    public void stage(CountryVerdict verdict) {
+        countryStore.stage(verdict);
     }
 
     public void saveCountries() {
-        prefs.edit().putString("countries", directory.toJson()).apply();
+        countryStore.flush();
     }
 
     public DiscoverySpec last() {
@@ -112,5 +134,10 @@ public final class DiscoveryStore {
 
     public List<String> profileNames() {
         return new ArrayList<>(profiles().keySet());
+    }
+
+    /** Collects anything still staged; called when a batch finishes or the app pauses. */
+    public void flushCountries() {
+        countryStore.flush();
     }
 }

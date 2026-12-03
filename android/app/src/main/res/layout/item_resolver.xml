@@ -35,15 +35,33 @@
             android:textColor="@color/text"
             android:textSize="10.5sp" />
 
-        <TextView
-            android:id="@+id/resolver_address"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:fontFamily="monospace"
-            android:singleLine="true"
-            android:textColor="@color/text_faint"
-            android:textSize="8sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.onlyicing.dnsconsole.ui.CountryFlagView
+                android:id="@+id/resolver_country_flag"
+                android:layout_width="16dp"
+                android:layout_height="12dp"
+                android:layout_marginEnd="4dp"
+                android:contentDescription="Country flag"
+                android:scaleType="fitCenter"
+                android:visibility="invisible" />
+
+            <TextView
+                android:id="@+id/resolver_address"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:singleLine="true"
+                android:textColor="@color/text_faint"
+                android:textDirection="ltr"
+                android:textSize="8sp" />
+        </LinearLayout>
     </LinearLayout>
 
     <TextView

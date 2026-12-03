@@ -263,6 +263,73 @@ public class CountryServiceTest {
     }
 
     @Test
+    public void forceRefreshReQueriesEvenAFreshStoredRow() throws Exception {
+        CountingSource source = new CountingSource("a", "FR");
+        CountryDirectory directory = new CountryDirectory();
+        CountryService service = new CountryService(directory, detector(source));
+        directory.put(detector(new CountingSource("warm", "DE")).detectAddress("1.1.1.1"));
+        Resolver resolver = new Resolver("Cached", "1.1.1.1", "test", false);
+        assertEquals("the seeded record is reused by a normal run", 0, source.calls("1.1.1.1"));
+
+        CountDownLatch done = new CountDownLatch(1);
+        List<String> verdicts = Collections.synchronizedList(new ArrayList<String>());
+        service.start(Collections.singletonList(resolver), 64, true,
+                listener(done, verdicts, new AtomicInteger(), new AtomicInteger()));
+
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        assertEquals("a forced refresh must re-query", 3, source.calls("1.1.1.1"));
+        assertEquals("FR", resolver.countryCode);
+        assertEquals("FR", directory.get("1.1.1.1").countryCode);
+    }
+
+    @Test
+    public void progressCountsReconcileAndPrivateAddressesAreSkipped() throws Exception {
+        CountingSource source = new CountingSource("a", "DE");
+        CountryService service = new CountryService(new CountryDirectory(), detector(source));
+        Resolver publicRow = new Resolver("Pub", "1.1.1.1", "t", false);
+        Resolver privateRow = new Resolver("Priv", "192.168.1.1", "t", false);
+        final int[] last = {-1, -1, -1, -1, -1};
+        CountDownLatch done = new CountDownLatch(1);
+        service.start(Arrays.asList(publicRow, privateRow), 64, false,
+                new CountryService.Listener() {
+                    @Override
+                    public void onStart(int total, int cached) {
+                    }
+
+                    @Override
+                    public void onVerdict(Resolver resolver, CountryVerdict verdict,
+                                          boolean cached) {
+                    }
+
+                    @Override
+                    public void onFinished(int known, int unknown, boolean cancelled) {
+                        done.countDown();
+                    }
+
+                    @Override
+                    public void onProgress(int processed, int total, int known, int unknown,
+                                           int failed, int skipped, int remaining) {
+                        last[0] = processed;
+                        last[1] = total;
+                        last[2] = skipped;
+                        last[3] = remaining;
+                        last[4] = known;
+                    }
+                });
+
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        assertEquals(2, last[1]);
+        assertEquals(1, last[0]);
+        assertEquals("the private row counts as skipped", 1, last[2]);
+        assertEquals(0, last[3]);
+        assertEquals(1, last[4]);
+        assertEquals(last[1], last[0] + last[2] + last[3]);
+        assertEquals("no request is made for a private address", 0,
+                source.calls("192.168.1.1"));
+        assertEquals(Resolver.STATUS_PRIVATE, privateRow.countryStatus);
+    }
+
+    @Test
     public void anEmptyListFinishesImmediatelyInsteadOfStartingAThread() {
         CountryService service = new CountryService(new CountryDirectory(),
                 detector(new CountingSource("a", "DE")));

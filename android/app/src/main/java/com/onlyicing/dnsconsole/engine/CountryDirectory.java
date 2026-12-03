@@ -34,19 +34,46 @@ public final class CountryDirectory {
 
     /** Applies the recorded verdict (if any) to a resolver and returns it. */
     public synchronized Resolver apply(Resolver resolver) {
+        return apply(resolver, System.currentTimeMillis());
+    }
+
+    /**
+     * Applies a stored verdict at {@code now}: a fresh or stale record keeps its flag and
+     * code (stale is labelled), while disputed/failed/unknown/private records clear the
+     * code so no flag can be borrowed from a country the data no longer supports.
+     */
+    public synchronized Resolver apply(Resolver resolver, long now) {
         if (resolver == null) return null;
-        CountryVerdict verdict = get(resolver.address);
-        if (verdict != null) {
-            resolver.applyCountry(verdict.countryCode, verdict.countryName,
-                    verdict.confidence.label());
-        }
+        applyTo(resolver, get(resolver.address), now);
         return resolver;
+    }
+
+    /**
+     * Applies one verdict with its state: only FRESH/STALE carry a code, so no caller can
+     * accidentally display a disputed, failed, unknown or private record as a country.
+     */
+    public static void applyTo(Resolver resolver, CountryVerdict verdict, long now) {
+        if (resolver == null || verdict == null) return;
+        CountryVerdict.Status status = verdict.statusAt(now);
+        resolver.applyCountryState(verdict.displayCode(now), verdict.countryName,
+                verdict.confidence.label(), status.name(), verdict.region);
+        resolver.countryCheckedAt = verdict.detectedAt;
     }
 
     public synchronized List<Resolver> applyAll(List<Resolver> resolvers) {
         List<Resolver> out = new ArrayList<>();
         for (Resolver resolver : resolvers) out.add(apply(resolver));
         return out;
+    }
+
+    /** Every record currently held, in insertion order. */
+    public synchronized List<CountryVerdict> records() {
+        return new ArrayList<>(verdicts.values());
+    }
+
+    public synchronized void remove(String address) {
+        String key = IpRange.normalizeAddress(address);
+        verdicts.remove(key == null ? String.valueOf(address).toLowerCase(Locale.ROOT) : key);
     }
 
     public synchronized int size() {
@@ -57,10 +84,16 @@ public final class CountryDirectory {
         verdicts.clear();
     }
 
-    /** Group key for a resolver: detected country, documented country, or "unknown". */
+    /**
+     * Group key for a resolver: detected country, documented country, or "unknown".
+     * Disputed, failed, unknown and private addresses all group under "unknown" — never
+     * under a country that the data does not support.
+     */
     public static String groupOf(Resolver resolver) {
         if (resolver == null) return "unknown";
-        if (resolver.countryCode != null && !resolver.countryCode.trim().isEmpty()) {
+        if (resolver.countryCode != null && !resolver.countryCode.trim().isEmpty()
+                && !Resolver.STATUS_DISPUTED.equals(resolver.countryStatus)
+                && !Resolver.STATUS_FAILED.equals(resolver.countryStatus)) {
             return resolver.countryCode.toUpperCase(Locale.ROOT);
         }
         return "unknown";

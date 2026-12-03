@@ -91,6 +91,22 @@ public class RankingTest {
     }
 
     @Test
+    public void countryRankingKeepsUnknownLastEvenWhenItIsFastest() {
+        Resolver german = resolver("German", "1.0.0.1");
+        german.applyCountry("DE", "Germany", "high");
+        Resolver unlabelled = resolver("Unlabelled", "1.0.0.2");
+        List<ResultRow> rows = new ArrayList<>();
+        rows.add(row(unlabelled, 1, 1, 1));
+        rows.add(row(german, 50, 51, 50));
+
+        List<ResultRow> ranked = Ranking.rank(rows, RankProfile.COUNTRY);
+
+        assertEquals("DE", CountryDirectory.groupOf(ranked.get(0).resolver));
+        assertEquals("unknown", CountryDirectory.groupOf(ranked.get(1).resolver));
+        assertEquals(1, ranked.get(0).countryRank);
+    }
+
+    @Test
     public void overallRankingPoolsEveryTarget() {
         TargetService second =
                 new TargetService("t2", "Second", "web", Arrays.asList("other.example"), 443);

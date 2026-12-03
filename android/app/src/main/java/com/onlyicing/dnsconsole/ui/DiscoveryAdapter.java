@@ -55,6 +55,7 @@ public final class DiscoveryAdapter extends RecyclerView.Adapter<DiscoveryAdapte
         String country = row.countryLabel();
         sub += "  ·  " + country;
         holder.detail.setText(sub);
+        holder.flag.bind(row.resolver);
         holder.median.setText(row.samples.isEmpty() ? "—"
                 : String.format(Locale.US, "%.1f", row.median));
         holder.samples.setText(row.samples.size() + "/" + row.attempts());
@@ -93,6 +94,7 @@ public final class DiscoveryAdapter extends RecyclerView.Adapter<DiscoveryAdapte
         final TextView median;
         final TextView samples;
         final TextView stage;
+        final CountryFlagView flag;
 
         Holder(View view) {
             super(view);
@@ -101,6 +103,7 @@ public final class DiscoveryAdapter extends RecyclerView.Adapter<DiscoveryAdapte
             median = view.findViewById(R.id.discovery_median);
             samples = view.findViewById(R.id.discovery_samples);
             stage = view.findViewById(R.id.discovery_stage);
+            flag = view.findViewById(R.id.discovery_country_flag);
         }
     }
 }

@@ -89,6 +89,10 @@ public final class ResolverAdapter extends RecyclerView.Adapter<ResolverAdapter.
         String address = item.resolver.address;
         if (item.resolver.system) address = address + "  · device";
         holder.address.setText(address);
+        holder.address.setTextDirection(View.TEXT_DIRECTION_LTR);
+        holder.flag.bind(item.resolver);
+        holder.flag.setVisibility(holder.flag.showsFlag()
+                ? View.VISIBLE : View.INVISIBLE);
         holder.provider.setText(item.resolver.provider);
         holder.check.setChecked(item.selected);
         if (settings != null) ThemeApplier.applyAppearance(holder.itemView, settings);
@@ -112,6 +116,7 @@ public final class ResolverAdapter extends RecyclerView.Adapter<ResolverAdapter.
         final TextView name;
         final TextView address;
         final TextView provider;
+        final CountryFlagView flag;
 
         Holder(View view) {
             super(view);
@@ -119,6 +124,7 @@ public final class ResolverAdapter extends RecyclerView.Adapter<ResolverAdapter.
             name = view.findViewById(R.id.resolver_name);
             address = view.findViewById(R.id.resolver_address);
             provider = view.findViewById(R.id.resolver_provider);
+            flag = view.findViewById(R.id.resolver_country_flag);
         }
     }
 }

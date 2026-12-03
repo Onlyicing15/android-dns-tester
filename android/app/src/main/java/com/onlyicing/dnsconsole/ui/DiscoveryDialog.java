@@ -811,8 +811,8 @@ public final class DiscoveryDialog extends Dialog {
                         continue;
                     }
                     store.record(verdict);
-                    resolver.applyCountry(verdict.countryCode, verdict.countryName,
-                            verdict.confidence.label());
+                    com.onlyicing.dnsconsole.engine.CountryDirectory.applyTo(resolver, verdict,
+                            System.currentTimeMillis());
                     done++;
                     if (verdict.known()) known++;
                     final int current = done;
@@ -860,8 +860,8 @@ public final class DiscoveryDialog extends Dialog {
         for (Resolver resolver : lastOutcome.discovered) {
             CountryVerdict verdict = store.countries().get(resolver.address);
             if (verdict != null) {
-                resolver.applyCountry(verdict.countryCode, verdict.countryName,
-                        verdict.confidence.label());
+                com.onlyicing.dnsconsole.engine.CountryDirectory.applyTo(resolver, verdict,
+                        System.currentTimeMillis());
             }
             added.add(resolver);
         }

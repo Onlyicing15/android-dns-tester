@@ -37,6 +37,15 @@
             android:textSize="8sp" />
     </LinearLayout>
 
+    <com.onlyicing.dnsconsole.ui.CountryFlagView
+        android:id="@+id/discovery_country_flag"
+        android:layout_width="16dp"
+        android:layout_height="12dp"
+        android:layout_marginStart="6dp"
+        android:contentDescription="Country flag"
+        android:scaleType="fitCenter"
+        android:visibility="invisible" />
+
     <TextView
         android:id="@+id/discovery_samples"
         android:layout_width="wrap_content"

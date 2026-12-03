@@ -91,8 +91,10 @@ public class ResultsUiTest {
                 @Override
                 public GeoAnswer lookup(String address) {
                     String code = answers.get(address);
+                    // "Not attempted" keeps this test's row state UNKNOWN deterministically;
+                    // the FAILED state has its own test below.
                     return code == null
-                            ? GeoAnswer.unavailable(id, GeoSource.Kind.HTTP, "HTTP 503")
+                            ? GeoAnswer.unavailable(id, GeoSource.Kind.SKIPPED, "no data")
                             : GeoAnswer.found(id, code);
                 }
             });
@@ -211,6 +213,28 @@ public class ResultsUiTest {
         String log = LogBus.dump();
         assertTrue("a finished benchmark must ask for countries: " + log,
                 log.contains("country detection requested · benchmark finished"));
+    }
+
+    @Test
+    public void disputedAndFailedRecordsGroupUnderUnknownNotUnderACountry() {
+        Resolver disputed = new Resolver("Disputed", "1.1.1.1", "t", false);
+        disputed.applyCountryState("DE", "Germany", "low", Resolver.STATUS_DISPUTED, null);
+        Resolver failed = new Resolver("Failed", "8.8.8.8", "t", false);
+        failed.applyCountryState(null, null, "", Resolver.STATUS_FAILED, null);
+        Resolver stale = new Resolver("Stale", "9.9.9.9", "t", false);
+        stale.applyCountryState("FR", "France", "high", Resolver.STATUS_STALE, null);
+
+        assertEquals("unknown", CountryDirectory.groupOf(disputed));
+        assertEquals("unknown", CountryDirectory.groupOf(failed));
+        assertEquals("FR", CountryDirectory.groupOf(stale));
+        assertEquals(2, CountryDirectory.counts(Arrays.asList(disputed, failed)).get("unknown")
+                .intValue());
+        assertEquals(java.util.Collections.singletonList("unknown"),
+                CountryDirectory.groupsIn(Arrays.asList(disputed, failed)));
+        assertEquals("disputed", com.onlyicing.dnsconsole.ui.ResultLine.country(disputed));
+        assertEquals("country unavailable",
+                com.onlyicing.dnsconsole.ui.ResultLine.country(failed));
+        assertEquals("FR · stale", com.onlyicing.dnsconsole.ui.ResultLine.country(stale));
     }
 
     @Test

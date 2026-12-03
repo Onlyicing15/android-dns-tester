@@ -49,16 +49,28 @@
                 android:fontFamily="monospace"
                 android:singleLine="true"
                 android:textColor="@color/text_faint"
+                android:textDirection="ltr"
                 android:textSize="7.5sp" />
         </LinearLayout>
+
+        <com.onlyicing.dnsconsole.ui.CountryFlagView
+            android:id="@+id/result_country_flag"
+            android:layout_width="16dp"
+            android:layout_height="12dp"
+            android:layout_marginStart="6dp"
+            android:contentDescription="Country flag"
+            android:scaleType="fitCenter"
+            android:visibility="invisible" />
 
         <TextView
             android:id="@+id/result_country_label"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="4dp"
+            android:ellipsize="end"
             android:fontFamily="monospace"
             android:maxLines="1"
+            android:maxWidth="96dp"
             android:textColor="@color/text_dim"
             android:textSize="7.5sp" />
 

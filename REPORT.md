@@ -851,3 +851,98 @@ sdk 33, 2 m 3 s).
   app's control. The fix makes that visible and classified ("timeout", "HTTP/API
   failure", "all sources unavailable") instead of silent, and it never invents a
   country.
+
+## 11. Mission 2 — persistent resolver countries and flags
+
+### 11.1 Architecture
+
+The engine/UI split is unchanged and no benchmark code was touched.
+
+- `engine/CountryVerdict` — additive `region`, `status` (`FRESH`, `STALE`,
+  `DISPUTED`, `FAILED`, `UNKNOWN`, `PRIVATE`) and `lastError`; old JSON still
+  loads (missing statuses are derived). `statusAt(now)` applies the expiry
+  policy, `displayCode(now)` returns a code only for fresh/stale records.
+- `engine/CountryExpiry` (new) — pure functions with injected `now`: 30 days for
+  agreed high/medium answers, 7 days for single-source lows, 1 day before a
+  disputed record is eligible again, 6 hours for failures. Private addresses are
+  never queried.
+- `engine/CountryStore` (new) — the only writer of persisted country data, built
+  on a `Sink` (SharedPreferences in the app, in-memory in tests) so it needs no
+  Android imports. Bounded to 2,000 records / 512 KB, prunes before writing,
+  stages writes in batches, migrates the 2.3.1 array to schema 2 with a
+  `countries_backup_v1` copy, and merges a failed refresh into a STALE record
+  that keeps code, name and evidence.
+- `engine/CountryDirectory` — `records()`/`remove()` plus `applyTo(...)` so every
+  caller applies the same state rules; disputed/failed/unknown/private clear the
+  displayed code and group under `unknown`.
+- `engine/CountryMonitor` (new) — pure Java planning and accounting: dedup,
+  fresh/missing/stale/private classification, progress counters, cooperative
+  cancellation; no threads, no timers.
+- `ui/CountryService` — one bounded daemon batch, now with `forceRefresh`,
+  `onProgress`, private-address handling and store-aware merging.
+- `ui/CountryMonitorDialog` (new) — plan first, then live counts and Stop /
+  Refresh.
+- `ui/CountryFlags` + `ui/CountryFlagView` (new) — code → bundled drawable, all
+  six state labels/descriptions, 40% alpha for stale, no image for the rest.
+- `res/drawable/flag_<cc>.xml` — 50 flat vector flags (24×18 viewport); coverage
+  is enforced both ways against the resolver catalogue.
+
+### 11.2 Storage, policy and failure handling
+
+The `countries` key now holds `{"schema":2,"records":[...]}`. Each record keeps
+address, code, name, region (only when a source returned one — none of the three
+current sources does), sources answered/conflicting, consistency, confidence,
+last-checked timestamp, status and the last failure reason. Fresh records are
+reused without a request; only missing or expired ones are queued; Refresh
+re-queries regardless of freshness and replaces a record only with a usable
+answer. A failure over a known record keeps the country and marks it STALE.
+Nothing is scheduled: eligibility only means a user-started run may query it.
+
+### 11.3 UI and integration
+
+The resolver toolbar gained **COUNTRIES**, the results toolbar's action is now
+**MONITOR COUNTRIES** and is visibly disabled with its reason while a run is
+running or paused. The detail dialog shows the record's status, region, sources,
+agreement, confidence and last check, plus **REFRESH COUNTRY** for that resolver.
+Flags appear in result rows (before the country label), the resolver list (beside
+the address) and discovery rows; the IP address keeps `textDirection="ltr"` and
+is forced LTR at bind time, so RTL mirrors the flag without reordering the
+address. Country filtering and the Country ranking profile read the same
+resolver state, with unknown last. CSV columns, history and AI prompts are
+unchanged; a disputed record now contributes an empty `country` cell rather than
+a country the data does not support.
+
+### 11.4 Tests
+
+New: `CountryExpiryTest`, `CountryStoreTest`, `CountryMonitorTest`,
+`CountryFlagsTest`, `CountryFlagViewTest`. Extended: `CountryServiceTest`
+(forced refresh, progress reconciliation, private skip), `CompactRowLayoutTest`
+(RTL flag placement, LTR address), `ResultsUiTest` (disputed/failed group under
+unknown; failure state copy) and `RankingTest` (country sort keeps unknown last).
+
+Full suite: **262 tests, 0 failures** (`:app:testDebugUnitTest`, Robolectric
+sdk 33). Baseline before this mission was 221.
+
+### 11.5 Build and signing
+
+- `:app:assembleRelease` → `publish/dns-console-2.3.1-country.apk`,
+  **2,927,969 bytes**,
+  sha256 `cc5be1aa01268941cef87bed7baaf73657a84c8a60cc8ea0cf8990d8b4c36a0d`.
+- `apksigner verify -v`: `Verifies`, v2 scheme true, one signer,
+  `CN=DNS Console, OU=Personal, O=Onlyicing1`, SHA-256
+  `0f0cec62f01c4f8d2c06ea4cf4717f6519502932843df2121ad5799486697394` (the
+  existing release key).
+- `aapt dump badging`: `com.onlyicing.dnsconsole`, `versionCode='25'`,
+  `versionName='2.3.1'`, `sdkVersion:'24'`, `targetSdkVersion:'34'`. This mission
+  mandates no version bump, so the build keeps 2.3.1 / 25; this APK is a Mission
+  2 build, not the 2.3.1 release asset.
+
+### 11.6 Not verified on a device
+
+`/dev/kvm` is unavailable, so there is no emulator or real-device run. These are
+**not** verified and must not be assumed: flag legibility at 16 dp on real
+densities, OEM layout inflation under hardware font-scale and display-size
+overrides, RTL mirroring in a real RTL locale, TalkBack announcement order, and
+whether the three providers answer on a given network. Unit and Robolectric tests
+prove the logic, state mapping, asset coverage, inflation and row layout — not
+on-device appearance.

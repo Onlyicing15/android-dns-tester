@@ -27,9 +27,21 @@ public final class ResultLine {
     private ResultLine() {
     }
 
-    /** Country with its detection confidence, or the explicit word "unknown". */
+    /**
+     * Country with its detection state, or the explicit state word. Disputed, failed,
+     * unknown and private rows never show a country, and stale rows always say so in
+     * text — the dimmed flag is the second cue, not the guarantee.
+     */
     public static String country(Resolver resolver) {
-        if (resolver == null || !resolver.hasCountry()) return "unknown";
+        if (resolver == null) return "unknown";
+        String status = resolver.countryStatus == null ? "" : resolver.countryStatus;
+        if (Resolver.STATUS_DISPUTED.equals(status)) return "disputed";
+        if (Resolver.STATUS_FAILED.equals(status)) return "country unavailable";
+        if (Resolver.STATUS_PRIVATE.equals(status)) return "private";
+        if (Resolver.STATUS_STALE.equals(status) && resolver.hasCountry()) {
+            return resolver.countryCode.toUpperCase(Locale.ROOT) + " · stale";
+        }
+        if (!resolver.hasCountry()) return "unknown";
         String code = resolver.countryCode.toUpperCase(Locale.ROOT);
         String confidence = resolver.countryConfidence == null
                 ? "" : resolver.countryConfidence.trim();

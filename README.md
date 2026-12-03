@@ -70,12 +70,17 @@ Discovery screens every selected region first, deepens the promising candidates,
 then keeps exploring the rest — cheap screening instead of probing every address
 equally, without dropping a candidate for one unlucky sample.
 
-**DETECT COUNTRIES** in the results toolbar geo-locates the rows on screen.
-Detection also starts automatically when a benchmark finishes (including a stopped
-run, so partial results get countries too) and during a discovery scan. Automatic
-lookups start only after the benchmark has stopped measuring, so no geolocation
-traffic can overlap the latency samples; the button covers a mid-run request, and
-detection always uses its own threads — never the probe pool.
+**MONITOR COUNTRIES** in the results toolbar (and **COUNTRIES** in the resolver
+toolbar) opens the independent country monitor. It shows the plan before any
+request — total, to check, reused and skipped — then live processed / known /
+failed / skipped / remaining counts, with Stop and Refresh. Detection also starts
+automatically when a benchmark finishes (including a stopped run, so partial
+results get countries too) and during a discovery scan. Automatic lookups start
+only after the benchmark has stopped measuring, so no geolocation traffic can
+overlap the latency samples; while a run is RUNNING or PAUSED the monitor action
+is visibly disabled with its reason, and detection always uses its own threads —
+never the probe pool. There is no timer, background job or scheduler: every
+lookup belongs to a batch the user started.
 
 Each resolver gets **three repeats** against three HTTPS sources (ipwho.is,
 ipapi.co, rdap.org). The sources of one repeat are queried in parallel and a
@@ -94,6 +99,39 @@ each one is written to the Log panel with the resolver address and source, so a
 missing country can be explained. Detected countries drive the table, the
 country filter (its chip shows how many rows have a known country) and the
 Country ranking profile.
+
+#### Country database and cache policy
+
+Verdicts persist locally in the `countries` preference (schema 2) and are reused
+in later sessions, so a resolver is not geo-located again just because the app
+restarted. The store is bounded twice over — **2,000 records or 512 KB of JSON,
+whichever comes first** — and prunes before every write: addresses in the current
+resolver list are protected, records holding a country outlive records without
+one, and fresh records outlive stale ones. Writes are batched, not per lookup.
+
+The cache windows are explicit: an agreed high/medium answer is fresh for 30
+days, a single-source (low) answer for 7 days, a disputed record is eligible
+again after a day and a failed one after six hours — and only inside a run the
+user starts. Nothing dispatches a lookup on a timer. A refresh that fails **keeps
+the last known country**, moves the timestamp and marks the record STALE with the
+failure reason, so a flag never silently disappears or turns into a guess. The
+2.3.1 verdict array migrates to schema 2 on first load (codes and names kept,
+statuses derived), with a one-time `countries_backup_v1` copy; unreadable JSON
+reads as an empty store and leaves the old key intact.
+
+#### Country flags
+
+Every row — results, resolver list and discovery — shows a compact 16×12 dp flag
+drawn from **bundled VectorDrawables** (`res/drawable/flag_<cc>.xml`, flat paths,
+no emoji, no font dependency, no new Gradle dependency). States never mislead:
+FRESH shows the flag at full opacity (`DE · high`), STALE keeps the last known
+flag dimmed to 40% **and** says `DE · stale`, while DISPUTED, FAILED, UNKNOWN and
+PRIVATE show no flag at all (`disputed`, `country unavailable`, `unknown`,
+`private`). Each flag carries a country/state `contentDescription`; the visible
+code is not announced twice. Addresses stay LTR with `textDirection="ltr"` so
+`1.1.1.1` never reorders beside a flag in an RTL locale. Disputed and failed
+rows group under `unknown` in the country filter, and the Country ranking profile
+keeps unknown rows last.
 
 ### Pause, stop and partial results
 
@@ -165,7 +203,7 @@ of the page scrolling; landscape/tablet layouts use extra columns.
 
 ```bash
 cd android
-./gradlew :app:testDebugUnitTest    # 221 JVM tests (engine, network, country, theme, layout, bufferbloat)
+./gradlew :app:testDebugUnitTest    # 262 JVM tests (engine, network, country, flags, theme, layout, bufferbloat)
 ./gradlew :app:assembleRelease      # signed APK, needs JDK 17 + Android SDK 34
 ```
 

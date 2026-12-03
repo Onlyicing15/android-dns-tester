@@ -40,6 +40,9 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
         }
     }
 
+    /** Payload for a country-only repaint: keeps scroll position, selection and sorting. */
+    public static final Object PAYLOAD_COUNTRY = new Object();
+
     private final List<Row> rows = new ArrayList<>();
     private final OnRowClick onRowClick;
     private UiSettings settings;
@@ -59,12 +62,38 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
         notifyDataSetChanged();
     }
 
+    /** Repaints every row's flag and country text after a verdict arrived. */
+    public void notifyCountryChanged() {
+        for (int i = 0; i < rows.size(); i++) notifyItemChanged(i, PAYLOAD_COUNTRY);
+    }
+
     @NonNull
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(parent.getContext())
                 .inflate(R.layout.item_result, parent, false);
         return new Holder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull Holder holder, int position,
+                                 @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty() && payloads.contains(PAYLOAD_COUNTRY)) {
+            bindCountry(holder, rows.get(position).data);
+            return;
+        }
+        onBindViewHolder(holder, position);
+    }
+
+    /** The flag plus the country label, with no duplicate screen-reader announcement. */
+    private void bindCountry(Holder holder, ResultRow data) {
+        UiSettings.Palette palette = settings == null ? UiSettings.GRAPHITE : settings.palette();
+        holder.country.setText(ResultLine.country(data.resolver));
+        holder.country.setTextColor(data.resolver.hasCountry() ? palette.textDim : palette.textFaint);
+        holder.flag.bind(data.resolver);
+        holder.country.setImportantForAccessibility(holder.flag.showsFlag()
+                ? View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
 
     @Override
@@ -84,10 +113,11 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
         }
         holder.name.setTextColor(data.rank == 1 ? palette.accent : palette.text);
         holder.ip.setText(data.resolver.address);
+        // An address is an address in every locale: never reordered beside the flag.
+        holder.ip.setTextDirection(View.TEXT_DIRECTION_LTR);
         holder.ip.setTextColor(palette.textFaint);
 
-        holder.country.setText(ResultLine.country(data.resolver));
-        holder.country.setTextColor(data.resolver.hasCountry() ? palette.textDim : palette.textFaint);
+        bindCountry(holder, data);
 
         holder.score.setText(ResultLine.score(data));
         holder.score.setTextColor(data.eligible ? palette.textDim : palette.textFaint);
@@ -114,6 +144,7 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
         final TextView name;
         final TextView ip;
         final TextView country;
+        final CountryFlagView flag;
         final TextView score;
         final TextView metrics;
 
@@ -123,6 +154,7 @@ public final class ResultsAdapter extends RecyclerView.Adapter<ResultsAdapter.Ho
             name = view.findViewById(R.id.result_name);
             ip = view.findViewById(R.id.result_ip);
             country = view.findViewById(R.id.result_country_label);
+            flag = view.findViewById(R.id.result_country_flag);
             score = view.findViewById(R.id.result_score);
             metrics = view.findViewById(R.id.result_metrics);
         }

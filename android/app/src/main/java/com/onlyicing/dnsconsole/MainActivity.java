@@ -32,6 +32,9 @@ import com.onlyicing.dnsconsole.engine.BenchmarkConfig;
 import com.onlyicing.dnsconsole.engine.Catalog;
 import com.onlyicing.dnsconsole.engine.ComparisonReport;
 import com.onlyicing.dnsconsole.engine.CountryDirectory;
+import com.onlyicing.dnsconsole.engine.CountryExpiry;
+import com.onlyicing.dnsconsole.engine.CountryMonitor;
+import com.onlyicing.dnsconsole.engine.CountryStore;
 import com.onlyicing.dnsconsole.engine.CountryVerdict;
 import com.onlyicing.dnsconsole.engine.Diagnostics;
 import com.onlyicing.dnsconsole.engine.DnsProber;
@@ -55,6 +58,7 @@ import com.onlyicing.dnsconsole.engine.BufferbloatAnalyzer;
 import com.onlyicing.dnsconsole.engine.BufferbloatConfig;
 import com.onlyicing.dnsconsole.ui.Anim;
 import com.onlyicing.dnsconsole.ui.BufferbloatDialog;
+import com.onlyicing.dnsconsole.ui.CountryMonitorDialog;
 import com.onlyicing.dnsconsole.ui.CountryService;
 import com.onlyicing.dnsconsole.ui.DiscoveryDialog;
 import com.onlyicing.dnsconsole.ui.DiscoveryStore;
@@ -108,6 +112,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private DiscoveryStore discoveryStore;
     private DiscoveryDialog discoveryDialog;
     private CountryService countryService;
+    private CountryMonitorDialog countryDialog;
     private RankProfile rankProfile = RankProfile.FASTEST;
     private RankWeights customWeights = RankProfile.defaultWeights(RankProfile.BALANCED);
     private final Set<String> countryFilter = new LinkedHashSet<>();
@@ -628,6 +633,15 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 }
             });
         }
+        TextView resolverCountries = findViewById(R.id.resolver_countries);
+        if (resolverCountries != null) {
+            resolverCountries.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    detectCountriesNow();
+                }
+            });
+        }
         if (resultAi != null) {
             resultAi.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -968,6 +982,8 @@ public final class MainActivity extends AppCompatActivity implements RunControll
      */
     private void updateCountryChip() {
         if (resultCountry == null) return;
+        boolean runActive = controller != null && controller.isRunning();
+        boolean monitorActive = countryService != null && countryService.isRunning();
         List<ResultRow> rows = visibleRows();
         int known = 0;
         for (ResultRow row : rows) {
@@ -978,8 +994,19 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         if (!rows.isEmpty()) text += " · " + known + "/" + rows.size() + " known";
         resultCountry.setText(text);
         if (resultDetect != null) {
-            resultDetect.setText(countryService != null && countryService.isRunning()
-                    ? "DETECTING…" : "DETECT COUNTRIES");
+            if (monitorActive) {
+                resultDetect.setText("MONITORING…");
+            } else if (runActive) {
+                resultDetect.setText("MONITOR · RUN ACTIVE");
+            } else {
+                resultDetect.setText("MONITOR COUNTRIES");
+            }
+            resultDetect.setAlpha(runActive && !monitorActive ? 0.45f : 1f);
+        }
+        TextView resolverCountries = findViewById(R.id.resolver_countries);
+        if (resolverCountries != null) {
+            resolverCountries.setText(monitorActive ? "…" : "COUNTRIES");
+            resolverCountries.setAlpha(runActive && !monitorActive ? 0.45f : 1f);
         }
         resultCountry.setTextColor(countryFilter.isEmpty()
                 ? ContextCompat.getColor(this, R.color.text_faint)
@@ -991,35 +1018,73 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         this.countryService = service;
     }
 
-    /** Standalone action: country detection for the rows on screen (or the selection). */
-    private void detectCountriesNow() {
+    /** Rows on screen when there are any, otherwise the resolvers selected in the list. */
+    private List<Resolver> countryCandidates() {
         List<Resolver> resolvers = new ArrayList<>();
         for (ResultRow row : visibleRows()) {
             if (row.resolver != null) resolvers.add(row.resolver);
         }
         if (resolvers.isEmpty()) resolvers = resolverAdapter.selected();
+        return resolvers;
+    }
+
+    /** Standalone action: the country monitor for the rows on screen (or the selection). */
+    private void detectCountriesNow() {
+        final List<Resolver> resolvers = countryCandidates();
         if (resolvers.isEmpty()) {
             toast("Select at least one resolver first");
             return;
         }
         if (countryService == null) return;
+        if (controller != null && controller.isRunning()) {
+            // Geo traffic must never overlap latency sampling: that overlap was the 2.3.1 bug.
+            toast("Stop the benchmark before monitoring countries");
+            return;
+        }
         if (countryService.isRunning()) {
             toast("Country detection is already running");
             return;
         }
-        startCountryDetection(resolvers, "results panel");
+        openCountryMonitor(resolvers);
+    }
+
+    /** Shows the plan first, then lets the user start, stop or force a refresh. */
+    private void openCountryMonitor(final List<Resolver> resolvers) {
+        if (countryService == null) return;
+        CountryMonitor.Plan plan = countryService.plan(resolvers, false);
+        if (countryDialog != null && countryDialog.isShowing()) countryDialog.dismiss();
+        countryDialog = new CountryMonitorDialog(this, ui, plan.summary(), true, "",
+                new CountryMonitorDialog.Listener() {
+                    @Override
+                    public void onStart(boolean forceRefresh) {
+                        startCountryDetection(resolvers, forceRefresh,
+                                forceRefresh ? "manual refresh" : "country monitor");
+                    }
+
+                    @Override
+                    public void onCancelRun() {
+                        if (countryService != null) countryService.cancel();
+                    }
+                });
+        countryDialog.show();
+        if (countryDialog.getWindow() != null) {
+            ThemeApplier.applyAppearance(countryDialog.getWindow().getDecorView(), ui);
+        }
     }
 
     /**
-     * Runs country detection for the resolvers of the current benchmark on its own thread.
-     * It never touches the probe pool, so DNS measurements and Pause/Stop are unaffected.
+     * Runs country detection for the resolvers of the current benchmark—or for the monitor
+     * —on its own thread. It never touches the probe pool, so DNS measurements and
+     * Pause/Stop are unaffected.
      */
-    private void startCountryDetection(final List<Resolver> resolvers, final String reason) {
+    private void startCountryDetection(final List<Resolver> resolvers, final boolean forceRefresh,
+                                       final String reason) {
         if (countryService == null || countryService.isRunning()) return;
         LogBus.log("INFO", "country detection requested · " + reason + " · "
-                + resolvers.size() + " resolvers");
+                + resolvers.size() + " resolvers" + (forceRefresh ? " · forced refresh" : ""));
         updateCountryChip();
-        countryService.start(resolvers, new CountryService.Listener() {
+        countryService.start(resolvers, CountryService.DEFAULT_LIMIT, forceRefresh,
+                new CountryService.Listener() {
             @Override
             public void onStart(final int total, final int cached) {
                 uiHandler.post(new Runnable() {
@@ -1035,25 +1100,44 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             @Override
             public void onVerdict(final Resolver resolver, final CountryVerdict verdict,
                                   final boolean cached) {
-                if (discoveryStore != null) discoveryStore.record(verdict);
+                // Staged, not written per lookup: the store flushes in batches and on finish.
+                if (discoveryStore != null) discoveryStore.stage(verdict);
                 uiHandler.post(new Runnable() {
                     @Override
                     public void run() {
                         if (isFinishing() || isDestroyed()) return;
                         updateCountryChip();
-                        refreshAfterRanking();
+                        if (resultsAdapter != null) resultsAdapter.notifyCountryChanged();
+                    }
+                });
+            }
+
+            @Override
+            public void onProgress(final int processed, final int total, final int known,
+                                   final int unknown, final int failed, final int skipped,
+                                   final int remaining) {
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed() || countryDialog == null) return;
+                        countryDialog.setProgress(processed, total, known, unknown, failed,
+                                skipped, remaining);
                     }
                 });
             }
 
             @Override
             public void onFinished(final int known, final int unknown, final boolean cancelled) {
+                if (discoveryStore != null) discoveryStore.flushCountries();
                 uiHandler.post(new Runnable() {
                     @Override
                     public void run() {
                         if (isFinishing() || isDestroyed()) return;
                         updateCountryChip();
                         refreshAfterRanking();
+                        if (countryDialog != null && countryDialog.isShowing()) {
+                            countryDialog.setFinished(known, unknown, 0, 0, cancelled);
+                        }
                         toast("Country detection " + (cancelled ? "stopped" : "done")
                                 + " · " + known + " detected · " + unknown + " unknown");
                     }
@@ -2034,9 +2118,35 @@ public final class MainActivity extends AppCompatActivity implements RunControll
             }
         }
         sb.append('\n').append(Ranking.explain(data, rankProfile, weightsForProfile()));
+        CountryVerdict stored = discoveryStore == null ? null
+                : discoveryStore.countries().get(data.resolver.address);
+        if (stored != null) {
+            long now = System.currentTimeMillis();
+            sb.append('\n').append("Country record: ")
+                    .append(stored.statusAt(now).name().toLowerCase(Locale.ROOT));
+            if (stored.region != null) sb.append(" · region ").append(stored.region);
+            sb.append(" · agreement ")
+                    .append(stored.consistency.name().toLowerCase(Locale.ROOT))
+                    .append(" · confidence ").append(stored.confidence.label()).append('\n');
+            sb.append("Sources answered: ")
+                    .append(stored.sourcesAnswered.isEmpty() ? "none" : join(stored.sourcesAnswered));
+            if (!stored.sourcesConflicting.isEmpty()) {
+                sb.append(" · disagreed: ").append(join(stored.sourcesConflicting));
+            }
+            sb.append('\n').append("Last checked: ")
+                    .append(CountryExpiry.staleReason(stored, now));
+            if (!stored.lastError.isEmpty()) sb.append("\nLast failure: ").append(stored.lastError);
+            sb.append('\n');
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Resolver detail")
                 .setMessage(sb.toString())
+                .setNeutralButton("REFRESH COUNTRY", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        openCountryMonitor(Collections.singletonList(data.resolver));
+                    }
+                })
                 .setPositiveButton("CLOSE", null)
                 .show();
     }
@@ -2145,7 +2255,7 @@ public final class MainActivity extends AppCompatActivity implements RunControll
                 // Country detection belongs to a benchmark, not only to discovery. It starts
                 // once the run has finished so no geolocation request can add traffic while
                 // latency is being measured; a stopped run detects on its partial rows.
-                startCountryDetection(result.resolvers, "benchmark finished");
+                startCountryDetection(result.resolvers, false, "benchmark finished");
             }
         });
     }
@@ -2158,6 +2268,13 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     @Override
     public Object onRetainCustomNonConfigurationInstance() {
         return controller;
+    }
+
+    @Override
+    protected void onPause() {
+        // Anything the monitor staged is persisted before the process can be killed.
+        if (discoveryStore != null) discoveryStore.flushCountries();
+        super.onPause();
     }
 
     @Override

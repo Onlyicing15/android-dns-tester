@@ -151,9 +151,11 @@ public final class DiscoveryPlanner {
                 }
                 Resolver resolver = new Resolver(address, address, "range", false);
                 CountryVerdict known = directory == null ? null : directory.get(address);
-                String hint = known != null && known.known() ? known.countryCode : null;
-                if (hint != null) resolver.applyCountry(hint, known.countryName,
-                        known.confidence.label());
+                String hint = known == null ? null
+                        : known.displayCode(System.currentTimeMillis());
+                if (hint != null) resolver.applyCountryState(hint, known.countryName,
+                        known.confidence.label(), known.statusAt(System.currentTimeMillis()).name(),
+                        known.region);
                 out.add(new Candidate(resolver, hint, "range", range));
                 added++;
             }

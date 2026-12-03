@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bundled vector flag, flat paths only (24x18 viewport = 4:3). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="18dp"
+    android:viewportWidth="24"
+    android:viewportHeight="18">
+    <path
+        android:fillColor="#012169"
+        android:pathData="M0,0h24v18h-24z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,0L24,18L24,0L0,18z" />
+    <path
+        android:fillColor="#C8102E"
+        android:pathData="M0,0L12,9L0,18z" />
+    <path
+        android:fillColor="#C8102E"
+        android:pathData="M24,0L12,9L24,18z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M8.64,0h6.72v18h-6.72z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,6.12h24v5.76h-24z" />
+    <path
+        android:fillColor="#C8102E"
+        android:pathData="M10.08,0h3.84v18h-3.84z" />
+    <path
+        android:fillColor="#C8102E"
+        android:pathData="M0,7.2h24v3.6h-24z" />
+</vector>
