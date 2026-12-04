@@ -1,0 +1,29 @@
+name: Upload 2.3.2 APK
+
+# Attaches the exact APK that was built, signed and verified locally to the
+# v2.3.2 release. It runs only for the release-asset branch that carries the
+# file so the mainline build and the tag stay unchanged, and it refuses to
+# upload if the bytes differ from the verified checksum.
+
+on:
+  push:
+    branches: [release-asset-2.3.2]
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the committed APK is the verified build
+        run: |
+          echo "b17efa03f7dbc59ef58306380d0ba29baab6dc61b50968ad26085c85087afb8a  publish/pinglens-2.3.2-live-results.apk" | sha256sum -c -
+          stat -c '%s bytes' publish/pinglens-2.3.2-live-results.apk
+
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v2.3.2 publish/pinglens-2.3.2-live-results.apk --clobber
