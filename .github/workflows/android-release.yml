@@ -51,8 +51,17 @@ jobs:
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             NAME="${GITHUB_REF_NAME#v}"
-            CODE=$(echo "${NAME}" | awk -F. '{printf "%d", $1*10000 + $2*100 + $3}')
-            [ "${CODE}" -gt 0 ] 2>/dev/null || CODE=1
+            # versionCode is the per-release counter the shipped APKs use
+            # (2.0.0 -> 20, 2.3.1 -> 25, 2.3.2 -> 26), not a value derived from
+            # the version name. The old formula turned 2.3.2 into 20302, which
+            # is not the APK's code and would break the in-place upgrade path,
+            # so each tag is looked up in android/release-codes.txt and a
+            # missing entry fails the build instead of inventing a code.
+            CODE="$(awk -v v="${NAME}" '$1 == v {print $2; exit}' android/release-codes.txt)"
+            if [ -z "${CODE}" ]; then
+              echo "::error::No versionCode for ${NAME} in android/release-codes.txt. Add the next release counter before tagging."
+              exit 1
+            fi
           else
             NAME="${{ github.event.inputs.version_name }}"
             CODE="${{ github.event.inputs.version_code }}"

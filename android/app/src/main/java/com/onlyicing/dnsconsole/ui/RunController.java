@@ -15,6 +15,7 @@ import com.onlyicing.dnsconsole.engine.PathRoute;
 import com.onlyicing.dnsconsole.engine.Resolver;
 import com.onlyicing.dnsconsole.engine.RunSummary;
 import com.onlyicing.dnsconsole.engine.TargetService;
+import com.onlyicing.dnsconsole.engine.TcpHandshake;
 import com.onlyicing.dnsconsole.engine.UnitResult;
 
 import java.util.ArrayList;
@@ -73,8 +74,8 @@ public final class RunController {
     }
 
     private final Context appContext;
-    private final DnsProber dnsProber = new DnsProber();
-    private final BenchmarkEngine engine = new BenchmarkEngine(dnsProber, new ConnectProber());
+    private final DnsProber dnsProber;
+    private final BenchmarkEngine engine;
     private final List<UnitResult> units = new ArrayList<>();
     private final List<RunSummary> runs = new ArrayList<>();
     private final List<Attempt> attempts = new ArrayList<>();
@@ -91,7 +92,20 @@ public final class RunController {
 
     /** Retained instance keeps no Activity; a null context simply disables real path binding. */
     public RunController(Context appContext) {
+        this(appContext, new DnsProber(), new ConnectProber(), null);
+    }
+
+    /**
+     * Same controller and the same single benchmark loop, with the probers supplied by the
+     * caller so the delivery of results can be observed without opening real sockets. A null
+     * handshake falls back to the real TCP handshake.
+     */
+    public RunController(Context appContext, BenchmarkEngine.Prober prober,
+                         BenchmarkEngine.EdgeProber edgeProber, TcpHandshake handshake) {
         this.appContext = appContext == null ? null : appContext.getApplicationContext();
+        this.dnsProber = prober instanceof DnsProber ? (DnsProber) prober : null;
+        this.engine = new BenchmarkEngine(prober, edgeProber,
+                handshake == null ? TcpHandshake.real() : handshake);
     }
 
     public void attach(Ui ui) {
@@ -212,7 +226,7 @@ public final class RunController {
             return;
         }
 
-        dnsProber.closeAll();
+        closeSockets();
         final BenchmarkConfig attemptConfig = base.withPath(path.id, route);
         config = attemptConfig;
         synchronized (units) {
@@ -253,7 +267,7 @@ public final class RunController {
                 @Override
                 public void onFinished(RunSummary result) {
                     route.release();
-                    dnsProber.closeAll();
+                    closeSockets();
                     Attempt attempt = new Attempt(path, route.label, route.state.name(),
                             route.detail, result);
                     synchronized (attempts) {
@@ -334,6 +348,11 @@ public final class RunController {
 
     public boolean isPaused() {
         return engine.isPaused();
+    }
+
+    /** Only the real prober owns sockets; an injected test prober may own none. */
+    private void closeSockets() {
+        if (dnsProber != null) dnsProber.closeAll();
     }
 
     private void log(String level, String message) {

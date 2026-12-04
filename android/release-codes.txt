@@ -1,0 +1,18 @@
+# versionName -> versionCode for tagged releases.
+#
+# versionCode is a per-release counter (each shipped APK gets the next number),
+# not something derived from the version name: 2.3.2 is 26, not 20302. The old
+# CI formula (major*10000 + minor*100 + patch) produced 20302 for the v2.3.2
+# tag, a different code from the APK actually built and verified, so CI now
+# reads the counter from this table and fails when a tag has no entry.
+#
+# Add the next line (next integer) with every release. The tagged 2.2.0 release
+# is the second 2.2.0 cut, versionCode 23.
+#
+# versionName  versionCode
+2.0.0          20
+2.1.0          21
+2.2.0          23
+2.3.0          24
+2.3.1          25
+2.3.2          26

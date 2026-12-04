@@ -183,6 +183,9 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     private String activeTargetKey;
     private String sortMode = "dns";
     private RunSummary summary;
+    /** Guards the coalesced live-result repaint: at most one pass is queued at a time. */
+    private final java.util.concurrent.atomic.AtomicBoolean liveRefreshQueued =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private final LogBus.Sink logSink = new LogBus.Sink() {
         @Override
@@ -1016,6 +1019,14 @@ public final class MainActivity extends AppCompatActivity implements RunControll
     /** Test seam: swaps the network-backed detector for a deterministic one. */
     void setCountryServiceForTest(CountryService service) {
         this.countryService = service;
+    }
+
+    /** Test seam: takes over the run controller so live result delivery can be observed. */
+    void setControllerForTest(RunController replacement) {
+        if (replacement == null || replacement == controller) return;
+        controller.detach(this);
+        controller = replacement;
+        controller.attach(this);
     }
 
     /** Rows on screen when there are any, otherwise the resolvers selected in the list. */
@@ -2207,11 +2218,18 @@ public final class MainActivity extends AppCompatActivity implements RunControll
         });
     }
 
+    /**
+     * One row appears as soon as one unit completes. The repaint is coalesced to at most one
+     * pending pass on the main thread, so a burst of finished units cannot flood the message
+     * queue and leave the table frozen while the benchmark is running.
+     */
     @Override
     public void onUnit(final UnitResult unit) {
+        if (!liveRefreshQueued.compareAndSet(false, true)) return;
         uiHandler.post(new Runnable() {
             @Override
             public void run() {
+                liveRefreshQueued.set(false);
                 if (activeTargetKey == null) activeTargetKey = unit.target.key;
                 if (unit.target.key.equals(activeTargetKey)) {
                     refreshRows(controller.units(), activeTargetKey);

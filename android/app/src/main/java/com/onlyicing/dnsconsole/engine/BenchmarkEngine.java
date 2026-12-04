@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -142,6 +143,11 @@ public final class BenchmarkEngine {
         long startedAt = System.currentTimeMillis();
         List<UnitResult> units = Collections.synchronizedList(new ArrayList<UnitResult>());
         List<EdgeResult> edges = Collections.synchronizedList(new ArrayList<EdgeResult>());
+        // Units are added and delivered to the listener under this gate. The run finalizer
+        // takes the same gate before snapshotting, so a unit that was delivered is always
+        // present in the final summary and no unit is delivered after onFinished.
+        final Object unitGate = new Object();
+        final AtomicBoolean unitsClosed = new AtomicBoolean();
         final Map<String, Double> tcp = new ConcurrentHashMap<>();
         final AtomicInteger done = new AtomicInteger();
         int totalUnits = 0;
@@ -190,9 +196,14 @@ public final class BenchmarkEngine {
                     }));
                 }
             }
-            if (config.measureTcp && handshake != null) {
-                for (final Resolver resolver : resolvers) {
-                    if (cancelled) break;
+            for (final Resolver resolver : resolvers) {
+                if (cancelled) break;
+                // The handshake for a resolver is queued directly in front of that resolver's
+                // own measurements, never as one stage ahead of every measurement. Submitting
+                // all handshakes first turned the bounded pool into a handshake-only stage, so
+                // with thousands of resolvers not a single unit completed: the results table
+                // stayed empty at 0/N while the handshake log kept growing.
+                if (config.measureTcp && handshake != null) {
                     futures.add(pool.submit(new Runnable() {
                         @Override
                         public void run() {
@@ -211,8 +222,6 @@ public final class BenchmarkEngine {
                         }
                     }));
                 }
-            }
-            for (final Resolver resolver : resolvers) {
                 for (final TargetService target : targets) {
                     for (final String host : target.hosts) {
                         if (cancelled) break;
@@ -224,8 +233,11 @@ public final class BenchmarkEngine {
                                 try {
                                     UnitResult unit = measure(resolver, target, host, config,
                                             pacer(pacers, resolver));
-                                    units.add(unit);
-                                    listener.onUnit(unit);
+                                    synchronized (unitGate) {
+                                        if (unitsClosed.get()) return;
+                                        units.add(unit);
+                                        listener.onUnit(unit);
+                                    }
                                     int completed = done.incrementAndGet();
                                     listener.onProgress(completed, total);
                                     long elapsed = System.nanoTime() - beginNanos;
@@ -282,11 +294,20 @@ public final class BenchmarkEngine {
             if (p != null) p.shutdown();
             if (prober instanceof Abortable) ((Abortable) prober).closeAll();
             running = false;
-            RunSummary summary = new RunSummary(units, edges, cancelled, startedAt,
-                    System.currentTimeMillis() - startedAt, config, resolvers, targets,
-                    config.pathLabel(), "", tcp, control.pausedMillis());
+            List<UnitResult> deliveredUnits;
+            synchronized (unitGate) {
+                unitsClosed.set(true);
+                deliveredUnits = new ArrayList<>(units);
+            }
+            List<EdgeResult> deliveredEdges;
+            synchronized (edges) {
+                deliveredEdges = new ArrayList<>(edges);
+            }
+            RunSummary summary = new RunSummary(deliveredUnits, deliveredEdges, cancelled,
+                    startedAt, System.currentTimeMillis() - startedAt, config, resolvers,
+                    targets, config.pathLabel(), "", tcp, control.pausedMillis());
             listener.onLog(cancelled ? "WARN" : "INFO", (cancelled ? "run cancelled" : "run finished")
-                    + " · " + units.size() + " units · " + (summary.durationMs / 1000.0) + " s");
+                    + " · " + deliveredUnits.size() + " units · " + (summary.durationMs / 1000.0) + " s");
             listener.onFinished(summary);
         }
     }

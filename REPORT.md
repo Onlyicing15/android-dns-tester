@@ -946,3 +946,130 @@ overrides, RTL mirroring in a real RTL locale, TalkBack announcement order, and
 whether the three providers answer on a given network. Unit and Robolectric tests
 prove the logic, state mapping, asset coverage, inflation and row layout — not
 on-device appearance.
+
+## 12. Live benchmark results (incremental delivery)
+
+### 12.1 Symptom
+
+During a running benchmark the log streamed continuously while the Results
+table stayed empty: counter `0 rows`, "Collecting samples…" visible, progress
+`0/18566`. Configuration: UDP transport, AUTO path, 8 samples, 2.0 s timeout,
+8 workers, one target (PlayStation Network, which has two hosts).
+
+### 12.2 Proven root cause
+
+`BenchmarkEngine.execute(...)` submitted **one TCP-handshake task per resolver
+into the same bounded worker pool before any measurement task**:
+
+```java
+if (config.measureTcp && handshake != null) {
+    for (final Resolver resolver : resolvers) futures.add(pool.submit(handshake...));
+}
+for (final Resolver resolver : resolvers) { ... futures.add(pool.submit(measure...)); }
+```
+
+`Executors.newFixedThreadPool(workers)` drains its queue in submission order, so
+all handshakes ran before the first unit. `BenchmarkConfig`'s UI constructor
+always passes `measureTcp = true` (`BenchmarkConfig(tcp, samples, timeoutMs,
+workers, measureEdge, gapMs, path, sockets)` delegates with `true`), so this
+stage exists even for a UDP run — which is why the log showed TCP handshake
+lines while the transport was UDP.
+
+18,566 units over two PSN hosts is 9,283 resolvers, therefore 9,283 handshake
+jobs queued ahead of every measurement. Each handshake is up to three TCP
+connects bounded by `min(timeoutMs, 900)` ms, i.e. up to ~2.7 s for a filtered
+address; with 8 workers the handshake phase alone is roughly 20–50 minutes.
+`onProgress` only counts units, so it stayed at `0/18566`, and `onUnit` never
+fired once. Results were never produced — nothing was dropped, overwritten or
+filtered: the engine simply had no completed unit to deliver.
+
+### 12.3 Fix
+
+1. **`engine/BenchmarkEngine.java`** — the handshake for a resolver is now
+   submitted immediately before that resolver's own measurement tasks, inside
+   the existing resolver loop. One scheduler, one pool, one result path; no new
+   executor or loop. The first measurements now start after at most a few
+   handshakes instead of after every handshake, and every handshake still runs
+   and still feeds `RunSummary.tcpMedian`.
+2. **`MainActivity.onUnit`** — the live repaint is coalesced with an
+   `AtomicBoolean`, so a burst of finished units produces at most one pending
+   main-thread refresh instead of one full table rebuild per unit (which could
+   flood the message queue and leave the table visually frozen during a run).
+   The first completed unit still paints its row immediately.
+3. **`ui/RunController.java`** — added a prober-injecting constructor and routed
+   socket closing through `closeSockets()` so the unchanged production path can
+   be driven by an in-process prober in tests. The default constructor behaves
+   exactly as before (`new DnsProber()`, `new ConnectProber()`, real handshake).
+
+Rendering still goes through `refreshRows(controller.units(), activeTargetKey)`,
+so ranking, country filtering, the sort profile, the counter text and the empty
+state all run on the same code as before; pause/resume/stop/completion are
+untouched.
+
+### 12.4 Changed files
+
+- `android/app/src/main/java/com/onlyicing/dnsconsole/engine/BenchmarkEngine.java`
+- `android/app/src/main/java/com/onlyicing/dnsconsole/ui/RunController.java`
+- `android/app/src/main/java/com/onlyicing/dnsconsole/MainActivity.java`
+- `android/app/src/test/java/com/onlyicing/dnsconsole/engine/BenchmarkLiveResultsTest.java` (new, 5 tests)
+- `android/app/src/test/java/com/onlyicing/dnsconsole/LiveResultsTest.java` (new, 2 tests)
+
+No CSV, history, AI, discovery, CountryStore/CountryMonitor or benchmark-loop
+semantics were changed.
+
+### 12.5 Regression tests
+
+`BenchmarkLiveResultsTest`:
+
+- `aHandshakeBacklogNeverHoldsBackTheFirstResult` — 30 resolvers, slow
+  handshake, 2 workers: the first unit must arrive while fewer than half the
+  handshakes have run, progress must be > 0, and all 30 handshakes must still be
+  recorded in `tcpMedian`. Verified to fail on the old ordering
+  (`BenchmarkLiveResultsTest.java:144`) and pass on the fix.
+- `concurrentWorkersDeliverEveryMeasurementExactlyOnce` — 25 resolvers × 2
+  hosts, 8 workers: exactly 50 deliveries, no duplicate key, summary identical.
+- `aStoppedRunKeepsExactlyTheUnitsItDelivered` — rows stream, then cancel keeps
+  exactly the delivered set (no loss, no duplication).
+- `rowsAppearOneResolverAtATimeAndStayRanked` — a finished unit is already a
+  row; partial rows are ranked (fast one first); a failed unit is a row with no
+  samples, not eligible, rank 0.
+- `failedProbesAreDeliveredButNeverBecomeSuccessfulRows` — delivered units keep
+  empty samples/timeouts, rows stay ineligible, `Ranking.best` is null.
+
+`LiveResultsTest` (Robolectric, real Activity + real controller):
+
+- `rowsAppearWhileTheBenchmarkIsStillRunning` — rows and `N rows` counter appear
+  while `controller.isRunning()` is true, the placeholder is `GONE`, and after
+  completion exactly one row per resolver remains.
+- `anEmptyRunShowsNoRowsAndNoInventedNumbers` — an empty summary renders zero
+  rows, keeps the empty state visible and reports `0 rows`.
+
+Full suite: **269 tests, 0 failures** (`:app:testDebugUnitTest`, Robolectric
+sdk 33). Baseline before this change was 262.
+
+### 12.6 Build and signing
+
+- `:app:assembleRelease` → `publish/dns-console-2.3.1-live-results.apk`,
+  **2,928,601 bytes**,
+  sha256 `d2f4499407139ce16f2eac66cf17738d268358c85b05270d62ee30f29ce3f59c`.
+- `apksigner verify -v`: `Verifies`, v2 scheme true, one signer,
+  `CN=DNS Console, OU=Personal, O=Onlyicing1`, SHA-256
+  `0f0cec62f01c4f8d2c06ea4cf4717f6519502932843df2121ad5799486697394`
+  (the existing release key).
+- `aapt dump badging`: `com.onlyicing.dnsconsole`, `versionCode='25'`,
+  `versionName='2.3.1'`, `sdkVersion:'24'`, `targetSdkVersion='34'`. No version
+  bump, and this APK is not a published release asset.
+
+### 12.7 What the tests do and do not prove
+
+They prove the engine now emits a completed measurement to the listener without
+waiting for the handshake backlog, that every unit is delivered exactly once
+under 8 concurrent workers, that stop/completion preserve the delivered set, that
+failed probes never become ranked measurements, and that the real Activity
+renders rows and the row counter during an active run in Robolectric.
+
+They do **not** prove on-device behaviour: `/dev/kvm` is unavailable, so the
+9,283-resolver, 18,566-unit case was not re-run on hardware. Not verified on a
+device: real time-to-first-row on a mobile network, handshake pacing against
+carrier filtering, list scrolling/jank with thousands of live rows, and whether
+a real run's provider answers match the in-process prober.
